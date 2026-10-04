@@ -1,0 +1,73 @@
+<Project Sdk="Godot.NET.Sdk/4.5.1" InitialTargets="CheckDependencyPaths">
+    <Import Project=".\Sts2PathDiscovery.props"/>
+    <PropertyGroup>
+        <TargetFramework>net9.0</TargetFramework>
+        <ImplicitUsings>true</ImplicitUsings>
+        <Nullable>enable</Nullable> <!--Makes code analysis regarding null values stricter.-->
+        <Publicize>True</Publicize> <!--Allows access to originally private/protected members but may (unlikely to) cause errors.-->
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+
+        <AppOutputBase>$(MSBuildProjectDirectory)\</AppOutputBase>
+        <PathMap>$(AppOutputBase)=.\</PathMap>
+        <GodotDisabledSourceGenerators>GodotPluginsInitializer</GodotDisabledSourceGenerators>
+    </PropertyGroup>
+
+    <PropertyGroup>
+        <!-- Disable architecture mismatch warning; mods are ideally built for all platforms (MSIL)
+             while the local StS2 version will be for the specific platform. -->
+        <NoWarn>$(NoWarn);MSB3270;STS002</NoWarn>
+    </PropertyGroup>
+
+    <!-- Engine + Harmony only. Watcher is deliberately NOT a compile-time reference:
+         Forms probes it by reflection at runtime (Watcher assembly name "Watcher"), so the
+         shipped Forms.dll carries no Watcher AssemblyRef and loads when Watcher is absent. -->
+    <ItemGroup Condition="Exists('$(Sts2DataDir)')" >
+        <Reference Include="0Harmony">
+            <HintPath>$(Sts2DataDir)/0Harmony.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="sts2">
+            <HintPath>$(Sts2DataDir)/sts2.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+    </ItemGroup>
+
+    <ItemGroup Condition="$(Publicize)">
+        <PackageReference Include="Krafs.Publicizer" Version="2.3.0" PrivateAssets="All"/>
+        <Publicize Include="sts2" IncludeVirtualMembers="false" IncludeCompilerGeneratedMembers="false" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Alchyr.Sts2.BaseLib" Version="3.4.5" PrivateAssets="All"/>
+        <PackageReference Include="Alchyr.Sts2.ModAnalyzers" Version="*" />
+        <!-- Generates a .pck file when building if only using simple assets. -->
+        <PackageReference Include="BSchneppe.StS2.PckPacker" Version="0.1.1" PrivateAssets="All" />
+        <AdditionalFiles Include="Forms/localization/**/*.json"/> <!-- Used by analyzer -->
+    </ItemGroup>
+
+    <!-- Only Forms/ is shipped content. The source tree FormsCode/ compiles into Forms.dll and
+         must never be packed as a resource. -->
+    <ItemGroup>
+        <Compile Remove="Forms/**" />
+        <EmbeddedResource Remove="Forms/**" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <None Include=".gitignore" />
+        <None Include="Forms.json" />
+        <None Include="project.godot"/>
+        <None Include="Forms/**" />
+    </ItemGroup>
+
+    <Target Name="CheckDependencyPaths" >
+        <Error
+                Text=" Slay the Spire 2 data not found at path '$(Sts2DataDir)'"
+                Condition="'$(Sts2DataDir)' == '' or !Exists('$(Sts2DataDir)')" />
+    </Target>
+
+    <!-- Round3 (2026-10-05): the default auto-copy target was REMOVED on purpose.
+         A normal `dotnet build` must not be able to write into any game install (in particular the
+         user's Steam copy). There is deliberately no opt-in switch left here either: deployment is
+         performed only by the main session's isolated packaging step into
+         G:\omp works\.tmp\forms-independent-20261005, never by this project file. -->
+</Project>

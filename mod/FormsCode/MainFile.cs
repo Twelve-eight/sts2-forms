@@ -1,0 +1,217 @@
+using System;
+using System.Collections.Generic;
+using BaseLib.Patches.Localization;
+using Godot;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Modding;
+
+namespace Forms.FormsCode;
+
+/// <summary>
+/// Standalone Forms entry point. Owns its own initializer, SimpleLoc registration and
+/// assembly-local Harmony patch scan; it does not depend on Spire1's MainFile.
+///
+/// The Watcher bridge is optional and reflection-only. When Watcher is absent the modifier is not
+/// offered and the bridge stays Retryable; nothing here throws into the ordinary mod-load path.
+///
+/// Lifecycle rule (round3): this owner publishes a hard unavailable state when its own patch scan
+/// is not fully successful, so a half-installed Forms can never publish a Bound bridge.
+/// </summary>
+[ModInitializer(nameof(Initialize))]
+public partial class MainFile : Node
+{
+    public const string ModId = "Forms";
+    public const string ResPath = "res://" + ModId;
+
+    // Fully qualified on purpose: both Godot and MegaCrit.Sts2.Core.Logging declare a `Logger`
+    // type, and this file imports both namespaces (CS0104).
+    public static MegaCrit.Sts2.Core.Logging.Logger Logger { get; } = new(ModId, LogType.Generic);
+
+    private static readonly object PhaseLock = new();
+    private static Harmony? _harmony;
+    private static bool _patchesInstalled;
+    private static bool _patchesHealthy;
+    private static bool _processExitHooked;
+
+    /// <summary>
+    /// True only when every Forms-owned Harmony patch class was installed in this process.
+    /// The Watcher bridge refuses to publish Bound while this is false.
+    /// </summary>
+    public static bool PatchesHealthy => _patchesInstalled && _patchesHealthy;
+
+    public static void Initialize()
+    {
+        try
+        {
+            // SimpleLoc converts !D!/!B!/*word* tokens in this mod's localization tables.
+            SimpleLoc.EnableSimpleLoc(ModId);
+        }
+        catch (Exception e)
+        {
+            Logger.Error("[Forms] SimpleLoc registration failed: " + e.Message);
+        }
+
+        try
+        {
+            InstallOwnPatches();
+        }
+        catch (Exception e)
+        {
+            // A failed patch scan must not take down the ordinary mod-load path, but Forms itself
+            // must fail closed: never leave a half-installed owner that could still publish Bound.
+            MarkOwnerPatchesFailed("Harmony patch scan threw " + e.GetType().Name + ": " + e.Message);
+        }
+
+        HookProcessExit();
+    }
+
+    /// <summary>
+    /// Scans only this assembly. Spire1's initializer never sees Forms types, and Forms never
+    /// installs patches that belong to another mod.
+    ///
+    /// Round3: all-or-nothing. A partial install rolls back this owner's patches, records the
+    /// failure and marks the bridge unavailable; it never sets <see cref="PatchesHealthy"/>.
+    /// </summary>
+    private static void InstallOwnPatches()
+    {
+        lock (PhaseLock)
+        {
+            if (_patchesInstalled)
+                return;
+
+            var harmony = new Harmony(ModId);
+            var failures = new List<string>();
+            foreach (Type type in typeof(MainFile).Assembly.GetTypes())
+            {
+                if (type.GetCustomAttributes(typeof(HarmonyPatch), false).Length == 0)
+                    continue;
+                try
+                {
+                    harmony.CreateClassProcessor(type).Patch();
+                }
+                catch (Exception e)
+                {
+                    failures.Add(type.Name + ": " + e.Message);
+                    Logger.Error("[Forms] Harmony patch " + type.Name + " failed: " + e.Message);
+                }
+            }
+
+            if (failures.Count != 0)
+            {
+                // Roll back only this owner. A partially installed Forms is not safe to expose.
+                try
+                {
+                    harmony.UnpatchAll(ModId);
+                }
+                catch (Exception rollbackError)
+                {
+                    Logger.Error("[Forms] Harmony rollback failed: " + rollbackError.Message);
+                }
+
+                _harmony = null;
+                _patchesInstalled = false;
+                _patchesHealthy = false;
+                MarkOwnerPatchesFailed(failures.Count + " patch class(es) failed: " + string.Join("; ", failures));
+                return;
+            }
+
+            _harmony = harmony;
+            _patchesInstalled = true;
+            _patchesHealthy = true;
+        }
+    }
+
+    private static void MarkOwnerPatchesFailed(string reason)
+    {
+        _patchesInstalled = false;
+        _patchesHealthy = false;
+        try
+        {
+            FormStanceWatcherBridge.MarkOwnerPatchesFailed("[Forms] initializer patches incomplete: " + reason);
+        }
+        catch (Exception e)
+        {
+            Logger.Error("[Forms] failed to publish the unavailable state: " + e.Message);
+        }
+    }
+
+    private static void HookProcessExit()
+    {
+        lock (PhaseLock)
+        {
+            if (_processExitHooked)
+                return;
+            try
+            {
+                AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+                _processExitHooked = true;
+            }
+            catch (Exception e)
+            {
+                Logger.Error("[Forms] ProcessExit subscription failed: " + e.Message);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Explicit teardown. Covers this owner's own patches plus the ProcessExit subscription and
+    /// delegates the Watcher bridge teardown (which owns the AssemblyLoad subscription and pump).
+    /// Idempotent and safe to call from ProcessExit.
+    /// </summary>
+    public static void Shutdown()
+    {
+        lock (PhaseLock)
+        {
+            try
+            {
+                // Publish the closed state first so in-flight callbacks stop before we unpatch.
+                FormStanceWatcherBridge.Shutdown();
+            }
+            catch (Exception e)
+            {
+                Logger.Error("[Forms] bridge shutdown failed: " + e.Message);
+            }
+
+            try
+            {
+                _harmony?.UnpatchAll(ModId);
+            }
+            catch (Exception e)
+            {
+                Logger.Error("[Forms] own patch removal failed: " + e.Message);
+            }
+
+            _harmony = null;
+            _patchesInstalled = false;
+            _patchesHealthy = false;
+
+            if (_processExitHooked)
+            {
+                try
+                {
+                    AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+                }
+                catch (Exception e)
+                {
+                    Logger.Error("[Forms] ProcessExit unsubscribe failed: " + e.Message);
+                }
+                _processExitHooked = false;
+            }
+        }
+    }
+
+    private static void OnProcessExit(object? sender, EventArgs args)
+    {
+        try
+        {
+            Shutdown();
+        }
+        catch
+        {
+            // Shutdown is best effort during process exit; never propagate.
+        }
+    }
+}
+
+

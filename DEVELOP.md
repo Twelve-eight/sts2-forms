@@ -1,0 +1,133 @@
+# Forms 独立 mod - 设计与契约
+
+时点: 2026-10-05. 本文件是 `sts2-forms` 独立项目的设计/契约锚点; 上游契约见
+`G:\omp works\Sts\sts2-spire1\docs\DEVELOP-forms-independent-20261005.md`.
+
+## 1. 目标与边界
+
+把原 Spire1 内置的形态姿态 (Forms) 拆成独立加载的 `Forms` mod:
+
+- `Forms.dll` 不产生 `Spire1.dll` 的 AssemblyRef.
+- Spire1 侧不产生 `Forms.dll` 的 AssemblyRef/TypeDef/manifest 前置 (由 Spire1 worker 负责那一侧).
+- 在 `BaseLib + Watcher + Forms` 下可独立初始化; 缺 Watcher 时只禁用自己的选项与桥接, 不阻塞其它 mod.
+- 形态 power 与 modifier 继续使用旧的 `SPIRE1-*` CustomID, 旧档解析身份不变.
+- 本契约不宣称视觉 UI/长战斗/战中存档/多人同步已验收; 新字节必须重新构建并单独验证.
+
+## 2. 项目结构
+
+```
+sts2-forms/
+  mod/
+    Forms.csproj            Godot.NET.Sdk 4.5.1, net9.0, BaseLib 3.4.5, sts2, 0Harmony, ModAnalyzers, PckPacker
+    Forms.json              id=Forms, 依赖仅 BaseLib >= 3.4.5, has_pck=true
+    project.godot           assembly_name=Forms, icon=res://Forms/mod_image.png
+    Sts2PathDiscovery.props 测试副本优先, 无 Steam 回退
+    Forms/                  资源根 (res://Forms/...): images/powers (6 图标) + localization/eng,zhs
+    FormsCode/              C# 源码, namespace Forms.FormsCode
+```
+
+`Forms.csproj` 不引用 Watcher, 不引用 Spire1. 只 `Reference` sts2/0Harmony + BaseLib/ModAnalyzers/PckPacker 包.
+
+## 3. 命名空间与身份
+
+- 源码 namespace: `Forms.FormsCode`; Interop: `Forms.FormsCode.Interop`.
+- 10 个类型显式标注 `[CustomID("SPIRE1-*")]` (BaseLib.Utils.Attributes), ID 与契约一致:
+  `SPIRE1-{VOID_SERPENT_STANCE_POWER, DEMON_REAPER_STANCE_POWER, ECHO_CELESTIAL_STANCE_POWER,
+  VOID_FORM_EFFECT_POWER, SERPENT_FORM_POWER, DEMON_FORM_POWER, REAPER_FORM_EFFECT_POWER,
+  ECHO_FORM_EFFECT_POWER, CELESTIAL_FORM_POWER, FORM_STANCE_MODIFIER}`.
+- `PrefixIdPatch` 在 `ModelDb.GetEntry` 后置改写 ID, 因此 namespace/程序集改名不丢旧档身份.
+
+## 4. 自有类型
+
+- `FormsStancePower` 取代 Spire1 的 `StancePower` 作为 carrier 基类; 六形态效果契约不变.
+- `WatcherFormStancePower` 继承 `FormsStancePower`; 通过严格反射持有 Watcher 原生 marker.
+- `FormStanceKind` / `FormStanceMode` 自持; `KindOf` 通过类型全名同时识别 Forms carrier 与可选 Spire1 原生姿态类型.
+- `FormStanceCmd` 只保留形态入口 (需要 modifier + 已绑定桥), 不再转发 Spire1 普通姿态.
+
+## 5. 生命周期 (FormStanceWatcherBridge)
+
+状态机: `Unbound -> Retryable -> Installing -> Bound`, 另有 `Terminal` 与 `ShuttingDown`.
+
+- `IsAvailable` 仅在 `Bound` 为 true.
+- Watcher 未加载 / ModelDb 未就绪 -> `Retryable`, 由 AssemblyLoad 通知唤醒.
+- AssemblyLoad 回调**只**设置 pending 标志与单调 epoch, 不触碰 Godot/Harmony; 真正绑定在已知主线程入口:
+  `FormStanceModePatch` (ModelDb.Init postfix), `FormStanceMainMenuRetryPatch` (NMainMenu._Ready postfix),
+  以及菜单已 ready 后持续消费的 `FormStanceBridgePump` (Godot 主线程帧 pump).
+- 帧 pump 在 `Retryable` 与 `Bound` 期间存活, 每帧 O(1):
+  - `Bound`: 只有 `_assemblyLoadPending` 为真 (即收到 Watcher AssemblyLoad) 才走一次身份核对, 其余帧直接返回;
+    不做每帧 AppDomain 全扫描. 绑定成功时不再停 pump, 以免晚到的 AssemblyLoad 通知无人消费.
+  - `Retryable`: 只有 AssemblyLoad 通知 (或首次尝试) 才进入有界重试突发 (最多 `PumpMaxAttempts` 次,
+    每 `PumpSkipFrames` 帧一次); 突发耗尽后按慢节奏 (`PumpIdleRearmFrames`) 单次重试, 以覆盖
+    "延迟可用的 ModelDb marker" (不把一次 Ready 当持续唤醒保证).
+  - 无工作线程 Godot; AssemblyLoad 回调只置 pending/epoch.
+- 确定性签名不兼容 -> `Terminal`; 部分回滚失败同样收敛为 `Terminal` (不允许带半挂补丁重试).
+- `MainFile` 自身 Harmony patch 必须全部成功才 `PatchesHealthy`; 部分失败回滚本 owner 并调用
+  `MarkOwnerPatchesFailed` 进入 `Terminal`, 桥绝不发布 `Bound`.
+- `Shutdown()` 先发布 `ShuttingDown` (使在途 async 回调立即停手), 停 pump, 再撤本 owner 的 patch,
+  清空 delegate / native marker / 缓存身份引用并退订 AssemblyLoad/ProcessExit; 由 `MainFile` 的 ProcessExit 触发.
+- 绑定代数 `_bindingGeneration`: 每次发布/失效/离开 Bound 递增; async callback 与 await 后续用
+  `TryAcquireLease`/`IsLeaseCurrent` 核对代数, 绝不在换代后访问已清空的 native delegate.
+- `Bound` 早返回仍消费 AssemblyLoad pending 并核对 Watcher 程序集实例与 MVID; 不一致立即 fail closed
+  (Terminal, 要求完整重启进程), 不宣称热替换. `TryBindOnMainThreadEntry` 在 `Bound` 且无 pending 时快速
+  返回; 有 pending 时委托 `TryBind()` 走同一身份核对路径.
+- pending 未消费期间, `IsAvailable`/`CallbacksAllowed`/`TryAcquireLease`/`IsLeaseCurrent` 一律 fail closed
+  (视为不可用/原生语义), 因此 pending 发生后旧 native delegate 不会被继续使用.
+- Terminal 统一清理路径 (`EnterTerminalLocked`, 含安装 catch 的确定性失败、部分回滚失败、
+  `MarkOwnerPatchesFailed`): 撤 patch, 退订 AssemblyLoad, 清 pending/pump 预算/native refs, 并
+  `Spire1StanceNotification.Reset()`; Terminal 不重试、不叠加 patch.
+- `AfterMarkerRemoved` 在 `await original` 前捕获 `BindingLease`, await 后以及每轮 `PowerCmd.Remove` 前
+  核对代数; 关闭后无副作用返回. 正常 Bound 的非 Forms 原生语义保留.
+- ProcessExit / 任意退出线程: 只做关闭状态发布、取消订阅、清托管引用; 不访问 Godot 节点, 不安装 Harmony.
+  Godot 节点释放 (`IsInstanceValid`/`QueueFree`) 只在创建 pump 的已知主线程入口执行; 其它线程仅置停止请求,
+  由后续主线程帧释放; 无后续帧时不发起跨线程 Godot 调用. `ModelDb.Init` postfix 经本机源码确认是
+  Godot 主线程入口 (`NGame.GameStartup` -> `OneTimeInitialization.ExecuteEssential` -> `ModelDb.Init`).
+- `Spire1StanceNotification` 缓存记录声明程序集与 MVID; 身份替换或同 simple name 多程序集时丢弃旧
+  MethodInfo 并禁用通知, 不保留旧静态 MethodInfo.
+- 二次 `TryBind`/重复 ModelDb.Init/一次程序集身份的晚加载幂等, 不叠加 patch.
+
+### 5.1 动态替换保证层级 (不夸大)
+
+- 保证: 重复初始化, 重复 ModelDb.Init, 同一程序集身份的晚加载幂等.
+- 保证: 已就绪菜单后的 AssemblyLoad 由有界主线程消费者唤醒 (一次程序集身份).
+- 保证: 检测到 Watcher 程序集替换/同 simple name 多程序集 -> fail closed 并需要重启; 本契约**不**宣称
+  真实热替换或热卸载可用. 真正替换同名程序集时安全策略是 fail closed + 重启进程, 不是热替换.
+
+## 6. 稳定反射协议
+
+Forms 暴露 `Forms.FormsCode.Interop.FormsRuntimeEntryPoint`:
+
+- `public static bool IsAvailable`
+- `public static bool IsSelected(Player)`
+- `public static int KindOf(Type)` (0 None/1 Calm/2 Wrath/3 Divinity)
+- `public static int CurrentKind(Player)`
+- `public static Task Enter(PlayerChoiceContext, Player, Type nativeStanceType, CardModel? source)`
+- `public static Task Exit(PlayerChoiceContext, Player, CardModel? source)`
+
+Spire1 只按类型全名 + 方法签名反射, 不引用 Forms 程序集.
+
+Forms 可选探测 `Spire1.Spire1Code.Interop.FormsCompatibilityEntryPoint.Dispatch(Player, PlayerChoiceContext, int, int)`;
+缺失/签名不符时跳过通知, Forms 自身生命周期不受影响.
+
+## 7. 资源与本地化
+
+- 图标: `res://Forms/images/powers/{calm,wrath,divinity}_power.png` 与 `big/`.
+- 本地化 key 沿用 `SPIRE1-*` 身份, 新资源只进入 Forms.pck.
+- `Forms.csproj` 不把 `FormsCode/**` 打进 pck.
+
+## 7b. 构建与部署边界 (round3 更新)
+
+- `Forms.csproj` 已**删除**默认自动复制目标 `CopyToModsFolderOnBuild`. 普通 `dotnet build` 不再写任何游戏安装
+  (尤其不写 Steam 副本), 也不保留可绕过的 opt-in 开关. 部署只由主会话的隔离打包步骤写入
+  `G:\omp works\.tmp\forms-independent-20261005`, 不覆盖 canonical Release 或 Workshop staging.
+- 仓根 `.gitignore` 排除 `.nuget/bin/obj/build/temp/.godot` 等生成物; `mod/.gitignore` 只覆盖 mod 子树.
+
+## 8. 未验证边界
+
+- 独立 Forms.dll 被 ModelDb 发现/实例化的真实时序.
+- Watcher 晚加载后 AssemblyLoad -> 主线程绑定的真实路径.
+- 独立 carrier 与 Spire1 原 `IOnStanceChanged` 消费者的兼容完整性.
+- 旧档/联机身份在独立程序集下的真实解析.
+- 新 Forms PCK 视觉资源在实际 UI 中显示.
+
+以上均未实机验证; 本轮不构建, 不测试.
+

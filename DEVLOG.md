@@ -1,0 +1,74 @@
+# Forms 独立 mod - 开发日志
+
+## 2026-10-05 - dsv41f round2: 独立项目落地 (未构建)
+
+范围: 仅 `G:\omp works\Sts\sts2-forms` 与报告
+`G:\omp works\Sts\sts2-spire1\docs\reports\forms-independent-20261005\dsv41f-round2\forms-worker.md`.
+
+- 模型/路由: 请求文件指定 `global:deepseek-v4.1-flash`, 路由 wb2api; 仅用当前 harness 原生设施, 未再委派.
+- 依据契约: `DEVELOP-forms-independent-20261005.md`, `HANDOFF-forms-current-20261005.md`,
+  `build-split-audit.md`, `coupling-audit.md`.
+- 新建项目骨架: `Forms.csproj`/`Forms.json`/`project.godot`/`Sts2PathDiscovery.props`/`Directory.Build.props`/
+  `GlobalUsings.cs`/`NuGet.config`/`.gitignore`/`.gitattributes`/`export_presets.cfg`/`.omp/hooks/pre/backup.ts`.
+- 迁移原 17 个 Forms .cs: 全部 namespace 改为 `Forms.FormsCode`; 去 Spire1 编译期引用:
+  - `WatcherFormStancePower` 基类由 Spire1 `StancePower` 换成自有 `FormsStancePower`.
+  - `FormStanceMode` 不再 `using Spire1...Powers`; 原生姿态类型改按 FullName 字符串识别.
+  - `FormStanceCmd` 不再转发 Spire1 `StanceCmd`, 只保留形态入口.
+  - `FormStanceWatcherBridge` 不再调 Spire1 `StanceCmd.Dispatch`; 改经纯反射 `Spire1StanceNotification`.
+  - `RemoveLegacyInternalStances` 不再 `OfType<StancePower>`, 改按 Spire1 类型 FullName 过滤.
+- 10 个类型补 `[CustomID("SPIRE1-*")]`; 新增 `FormsStancePower`, `MainFile`, `FormStanceModePatch`,
+  `FormStanceMainMenuRetryPatch`, `Interop/FormsRuntimeEntryPoint`.
+- 桥接状态机重写: Retryable/Terminal/ShuttingDown + AssemblyLoad 仅置 pending + 主线程重试入口 + Shutdown.
+- 资源/本地化迁移: 6 图标 + mod_image; eng/zhs powers.json (9 键 x3) 与 modifiers.json (2 键); `res://Forms/...`.
+- 原 `FormNativeSmokeRunner`/`FormNativeSmokePatch` 不迁入生产 Forms 项目 (契约 Sec 2.2/4);
+  未新建任何测试 stub; 后续测试 runner 应独立项目或测试常量.
+- 未构建, 未测试, 未部署, 未改共享配置, 未写 C:.
+- 未验证边界见 `DEVELOP.md` 第 8 节.
+## 2026-10-05 - dsv41f round3: 生命周期与构建返工 (未构建)
+
+范围: 仅 `G:\omp works\Sts\sts2-forms` 与报告
+`G:\omp works\Sts\sts2-spire1\docs\reports\forms-independent-20261005\dsv41f-round3\forms-worker.md`.
+
+- 模型/路由: 请求文件指定 `global:deepseek-v4.1-flash`, 路由 wb2api, reasoning xhigh; 仅用当前 harness 原生设施, 未再委派, 未启动 codex exec / omp / 外部 harness.
+- 中央诊断构建 `G:\omp works\.tmp\forms-independent-20261005\forms-build-r1.log` 复现 `MainFile.cs:24` CS0104 (Godot.Logger 与 MegaCrit.Sts2.Core.Logging.Logger 歧义); 已用完全限定名修复.
+- `FormStanceWatcherBridge`: AssemblyLoad 订阅字段改为 `AssemblyLoadEventHandler`; 新增绑定代数 `_bindingGeneration` 与 `BindingLease`/`TryAcquireLease`/`IsLeaseCurrent`; Shutdown 先发布 `ShuttingDown` 再撤 patch; 新增 `MarkOwnerPatchesFailed`/`EnterTerminalLocked`/`CallbacksAllowed`.
+- 新增有界 Godot 主线程 pump `FormStanceBridgePump` (+ `EnsurePumpForRetry`/`PumpTick`): 菜单已 ready 后的晚 AssemblyLoad 由持续且有界的主线程消费者唤醒; 每帧 O(1), 仅 AssemblyLoad 才进入有界重试突发; 无每帧 AppDomain 全扫描, 无工作线程 Godot.
+- Bound 早返回消费 `_assemblyLoadPending` 并核对 Watcher 程序集实例/MVID; 不一致 -> Terminal, 要求完整重启进程; 不宣称热替换.
+- `Spire1StanceNotification`: 缓存记录声明程序集与 MVID, 替换/多程序集时丢弃旧 MethodInfo 并禁用通知; Shutdown 调 `Reset()`.
+- `MainFile`: 自身 Harmony patch 全成功才 `PatchesHealthy`; 部分失败回滚本 owner 并发布不可运行状态, 桥绝不发布 Bound; 显式 `Shutdown()` 覆盖自身 patches 与 ProcessExit 订阅.
+- `FormStanceMode.IsSelectedAndBound`: patch 入口改用非抛异常判定, 正常非 Forms 对局保留原生行为.
+- `Forms.csproj`: 删除默认自动复制目标 `CopyToModsFolderOnBuild`; 普通 build 不再可写任何游戏安装.
+- 新增仓根 `.gitignore`; `DEVELOP.md` 更新生命周期/部署边界/动态替换保证层级.
+- 未构建, 未测试, 未部署, 未改共享配置, 未写 C:, 未 git add/commit.
+- 未验证边界见 `DEVELOP.md` 第 8 节; 真正程序集替换/热卸载仍未证明, 只能 fail closed + 重启.
+
+## 2026-10-05 - runtime-rework r5: 生命周期窄增量 (未构建)
+
+范围: 仅 `G:\omp works\Sts\sts2-forms` 与报告
+`G:\omp works\Sts\sts2-spire1\docs\reports\forms-independent-20261005\runtime-rework-r5\forms-worker.md`.
+
+- 模型/路由: 请求文件指定 `global:deepseek-v4.1-flash`, 路由 wb2api, reasoning xhigh; 仅用当前 harness 原生设施, 未再委派, 未启动 codex exec / omp / 其它 harness.
+- 产品唯一改动文件: `mod/FormsCode/FormStanceWatcherBridge.cs`. `FormStanceBridgePump.cs` 与 `MainFile.cs` 本批未改.
+- S-03: `TryBindOnMainThreadEntry` 的 Bound 早返回不再无条件 `return true`; 无 pending 时 O(1) 返回, 有 pending 时委托 `TryBind()` 走同一身份核对路径; 绑定成功不再 `StopPumpLocked()`, 改为 `StartPumpLocked()` 保留 O(1) 主线程消费者.
+- S-03: pending 未消费时 `IsAvailable`/`CallbacksAllowed`/`TryAcquireLease`/`IsLeaseCurrent` 一律 fail closed, 旧 native delegate 不再被继续使用; 进入 Installing 时清 pending.
+- S-04: 安装 catch 的 Terminal 分支统一走 `EnterTerminalLocked`; 仅 Retryable 保留 AssemblyLoad 订阅.
+- S-05: `EnterTerminalLocked` 退订 AssemblyLoad、清 pending/pump 预算/native refs, 并调用 `Spire1StanceNotification.Reset()`; `MarkOwnerPatchesFailed` 复用同一路径.
+- S-06: `AfterMarkerRemoved` 在 `await original` 前捕获 `BindingLease`, await 后及每轮 `PowerCmd.Remove` 前核对代数; 关闭后无副作用返回.
+- S-07: pending 读改 `Volatile.Read`, 写用 `Volatile.Write`; `OnAssemblyLoad` 仍只做 Volatile 通知与 epoch 自增, 不触 Godot/Harmony.
+- 主线程边界: `StopPumpLocked` 无节点时不触 Godot; 有节点时只在创建 pump 的托管线程执行 `IsInstanceValid`/`QueueFree`, 其它线程仅置 `_pumpStopRequested` 由后续主线程帧释放. 本机源码确认 `ModelDb.Init` 经 `NGame.GameStartup` -> `OneTimeInitialization.ExecuteEssential` 在主线程执行; `ProcessExit` 无主线程保证, 故不直接 QueueFree.
+- Retryable 慢节奏单次重试 (`PumpIdleRearmFrames`) 覆盖延迟可用的 ModelDb marker; 不把一次 Ready 当持续唤醒保证.
+- `DEVELOP.md` 第 5/5.1 节更新 pump 存活期、pending fail-closed、Terminal 统一清理、await 代数核对、主线程边界, 并明确真替换需 fail closed + 重启, 不宣称热替换.
+- 未构建, 未测试, 未部署, 未改共享配置, 未写 C:, 未 git add/commit.
+- 未验证边界见 `DEVELOP.md` 第 8 节.
+## 2026-10-05 - 主会话中央验收进度锚点 (2026-10-05T07:55:30.0165160+08:00)
+
+- r5 Forms实现与同批监督原生完成, 静态SUPERVISION_PASS. worker报告错误摘要已保留并勘误, 实际FormStanceWatcherBridge.cs=140A85DD310D74C284E01E73B73E89D3C0CEF71F920193CAD9308E442126AAB0, 冻结快照逐字节相等. 不使用6813383A开头的报告摘要作验收身份.
+- r5 Forms真实Release中央构建ExitCode=0, 权威forms-build-r5.log为1 warning/0 errors, 警告CS1998位于DemonFormPower.cs:214. 输出只在G:\omp works\.tmp\forms-independent-20261005\forms-build-r5.
+- Forms新DLL SHA256 E5E61A9AEFD222E39ECE2FD8E148F18942D0AF713385FB7ABBFA2095C442E8F3; PCK DD8794346A6820DB278499DE45A35058F48F0194AA6FFF2DEFC28254C6056A74. 中央forms-independent-r5-gates.json确认无Spire1/Watcher AssemblyRef, 无生产smoke类型, 10个旧CustomID精确集合相等, manifest仅BaseLib, Godot4.5.1 v3 PCK18项/MD5/本地化源字节匹配.
+- r4中间5场独占无窗口启动均Passed/exit0/共享config不变, 只覆盖r4中间字节与启动. 不作为r5玩法/重加载验收.
+- Spire1 r5监督NEEDS_REWORK: 内容不可用分支漏装raw旧修正guard及残留一行误导注释. 主会话选择修复早装独立安全面, r8同批实现/监督正在做, 不是仅写文档豁免.
+- 独立原生test-only载体r6源码静态监督PASS, 但中央编译真实失败6errors/5warnings, 两处Harmony.GetPatchInfo返回类型误用(Patches被写成PatchInfo). 不称test carrier可运行. r7同批实现/监督正在窄修这两个声明并实现真实引擎反序列化保护探针. 两测试工程不进入生产DLL/朋友包.
+- 当前子代理仅Codex原生global:deepseek-v4.1-flash/xhigh; 已收割会话元数据provider gateway, 工具模型目录声明wb2api, 未暴露的更细路由Unknown. 所查SubagentSpawnToolCalls=0. 新活跃r7/r8实际元数据待下一收割, 最大并发4, 禁止再委派/其它harness/模型/fallback.
+- 中央结构验证器首次调用继承旧LASTEXITCODE导致控制器误报, 已改显式exit0并重新执行通过; 保留真实Passed字段与重新输出, 不把该控制器问题算mod缺陷. Smoke报告解析器历史正例Passed=true/缺报告负例Passed=false, 只验证解析器, 不是新游戏验收.
+- 独占客户端G:\omp works\.tmp\forms-independent-20261005\native-client-20261005-01仅headless/新APPDATA/GSE/TEMP, 未沿用过期前台授权. 不写Steam/共享mod_configs/C:/canonicalRelease/Workshop/另一发布会话脚本. 未上传/发布Workshop.
+- 待验收: 新字节独立三姿态效果, 同名多程序集fail-closed和重复初始化/关闭, 实际Harmony raw修正解析保护, Spire1新DLL/PCK+交叉启动. 可见UI/完整长战斗/跨进程旧档/多人/真正热卸载/性能均未通过.

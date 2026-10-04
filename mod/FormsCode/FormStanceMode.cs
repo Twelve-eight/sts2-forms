@@ -1,0 +1,96 @@
+using System;
+using System.Linq;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Models;
+
+namespace Forms.FormsCode;
+
+public enum FormStanceKind
+{
+    None,
+    Calm,
+    Wrath,
+    Divinity
+}
+
+/// <summary>Run-local selection. Bridge availability is capability, never the run's rules switch.</summary>
+public static class FormStanceMode
+{
+    public static bool IsSelected(Player? player)
+        => player?.RunState?.Modifiers.Any(modifier => modifier is FormStanceModifier) == true;
+
+    /// <summary>
+    /// Non-throwing gate for native patch callbacks: true only for a selected Forms run while the
+    /// bridge is Bound. A non-Forms run and any Shutdown/Terminal race return false so the caller
+    /// can preserve native behavior instead of throwing.
+    /// </summary>
+    public static bool IsSelectedAndBound(Player? player)
+        => IsSelected(player) && FormStanceWatcherBridge.IsAvailable;
+
+    // A selected save must fail explicitly if its optional dependency can no longer be bound.
+    public static bool IsEnabled(Player? player)
+    {
+        if (!IsSelected(player))
+            return false;
+        RequireAvailable();
+        return true;
+    }
+
+    public static void RequireAvailable()
+    {
+        if (!FormStanceWatcherBridge.IsAvailable)
+            throw new InvalidOperationException("Forms unavailable: " + FormStanceWatcherBridge.UnavailableReason);
+    }
+    /// <summary>
+    /// Maps both the standalone Forms carrier types and (by full name, reflection-free) the
+    /// optional Spire1 native stance types to a logical kind. Spire1 types are only compared by
+    /// full name here; Forms.dll has no compile-time reference to them.
+    /// </summary>
+    public static FormStanceKind KindOf(Type type)
+    {
+        if (type == typeof(VoidSerpentStancePower))
+            return FormStanceKind.Calm;
+        if (type == typeof(DemonReaperStancePower))
+            return FormStanceKind.Wrath;
+        if (type == typeof(EchoCelestialStancePower))
+            return FormStanceKind.Divinity;
+
+        switch (type.FullName)
+        {
+            case "Spire1.Spire1Code.Powers.CalmPower":
+                return FormStanceKind.Calm;
+            case "Spire1.Spire1Code.Powers.WrathPower":
+                return FormStanceKind.Wrath;
+            case "Spire1.Spire1Code.Powers.DivinityPower":
+                return FormStanceKind.Divinity;
+            default:
+                return FormStanceKind.None;
+        }
+    }
+
+    public static string StanceName(FormStanceKind kind) => kind switch
+    {
+        FormStanceKind.Calm => "Calm",
+        FormStanceKind.Wrath => "Wrath",
+        FormStanceKind.Divinity => "Divinity",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
+    // These canonical values are read-only semantic notification arguments, never applied powers.
+    internal static FormsStancePower? LogicalStance(FormStanceKind kind) => kind switch
+    {
+        FormStanceKind.Calm => ModelDb.Power<VoidSerpentStancePower>(),
+        FormStanceKind.Wrath => ModelDb.Power<DemonReaperStancePower>(),
+        FormStanceKind.Divinity => ModelDb.Power<EchoCelestialStancePower>(),
+        _ => null
+    };
+
+    internal static WatcherFormStancePower CreateTracking(FormStanceKind kind, PowerModel nativeMarker)
+    {
+        var canonical = LogicalStance(kind) as WatcherFormStancePower
+            ?? throw new ArgumentOutOfRangeException(nameof(kind));
+        var tracking = (WatcherFormStancePower)canonical.ToMutable();
+        tracking.BindNativeMarker(nativeMarker);
+        return tracking;
+    }
+}

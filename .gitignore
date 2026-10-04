@@ -1,0 +1,55 @@
+# Repo-root ignores for the standalone Forms mod.
+# The actual Godot project lives in mod/, which has its own .gitignore; this file
+# protects the repository root (build output, caches and generated Godot state).
+
+# Build output
+bin/
+obj/
+build/
+Build/
+publish/
+Release/
+Debug/
+*.dll
+*.pdb
+*.pck
+*.zip
+
+# NuGet / package caches (this repo keeps caches under .nuget)
+.nuget/
+packages/
+*.nupkg
+*.snupkg
+project.assets.json
+project.nuget.cache
+*.nuget.g.props
+*.nuget.g.targets
+
+# Godot generated state and exports
+.godot/
+.godot-*/
+*.import
+export/
+.android/
+ios/
+macos/
+linux/
+windows/
+
+# Editor / IDE / OS
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.tmp
+*.log
+Thumbs.db
+desktop.ini
+
+# Local tool output and scratch space
+.tmp/
+temp/
+tmp/
+scratch/
+artifacts/
