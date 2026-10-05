@@ -106,3 +106,18 @@
 - terminal同载体2026-10-05 10:14:03至10:14:57真实进入Wrath成功, 但复制Watcher后的UnavailableReason仍空且未到identity changed收敛, 尚未执行两个失效后probe, 故不可称terminal负例已复现. pending可使IsAvailable=false但状态消费者未收敛的疑点待查. 不直接在测试中调用TryBind掩盖生产pump问题.
 - 生产pump确实挂SceneTree.Root, 不是菜单子节点; 默认ProcessMode继承导致暂停树中不运行的可能性待查真实暂停属性与权威API. 持续消费必须覆盖战中/暂停, 仍保持每帧O(1)/主线程/有界扫描. Shutdown也须保留非空重启理由而非上次Bound的空reason. 这些新增源证据与运行边界将由r18同批实现/监督覆盖, 不自行宣称因果已验证.
 - r19第二阶段开始严格typed fault与action实际异常reference identity关联, 保留raw证据; expected拒绝不可按字符串吞掉其它fault, 能量支付下降也不能忽略. Lifecycle需证明故意驻留安全owner, 两旧owner清0. 此面尚未代码/实机验收.
+## 2026-10-05T10:41:36.0460211+08:00 本轮接续中央收割
+
+- 原生multi_agent_v1.wait_agent已返回r18实现者01a109c2-512b-7803-a873-dae6b8bbf773与r19第二阶段实现者01a109cb-2810-7463-b8c0-eccd6b48ff4f均completed, 非超时. 精确源hash已写各phase2-gate-notice.json, 同批监督已收到门禁. 两实现者已关闭释放并发位, 非监督通过.
+- r18中央诊断Release编译1 warning/0 errors/exit0, 源码7文件构建前后hash不变, 显式4项输出/obj属性全部G:隔离. forms-independent-r18-gates.json结构通过: DLL15960D604D95E19502AFF9F12D18259A9EE6DEF287CFC70E67F1EA058B129BF9, PCK仍DD8794346A6820DB278499DE45A35058F48F0194AA6FFF2DEFC28254C6056A74, 无Spire1/Watcher硬引用, 10旧CustomID精确相等, 无生产smoke类型, 18PCK项MD5及源本地化字节匹配. 尚未部署或实机, 待监督.
+- r19第二阶段载体中央诊断编译真实失败6 warnings/2 errors. 权威日志native-smoke-build-r19-final.log: BindingLossSmokeRunner.cs:789 CS0103 GameActionState未解析, :849 CS1739构造命名参数大小写不匹配. 不使用旧载体字节冒充新载体验收.
+- r22新控制器窄解析修复同批派发. 实现01a109ed-ebd7-7df2-812b-28c22e7b4d8e, 监督01a109ee-0ea7-78a0-8d28-6f9e4bd88d74. 只新增run-isolated-smoke-r22.ps1, 原r20保留; raw异常必须保留并严格匹配action/expected/unexpected证明, 不能仍以raw数量为零拒绝所有预期重启异常. Lifecycle解析须检查故意驻留Safety owner的精确目标/prefix身份. 新指定global:deepseek-v4.1-flash/wb2api/xhigh, 当前最多4, 实際route待元数据核对.
+- 未改变r5真实Shutdown负例结论; 新独立Beta尚未生成. 无窗口独占隔离/不写Steam/共享配置/C:/canonical/Workshop边界不变.
+## 2026-10-05T10:53:43.4415961+08:00 r18生产静态与正常玩法中央验收
+
+- r18同批监督已由主hub真实multi_agent_v1.wait_agent收割completed/SUPERVISION_PASS. 监督只证明静态面; 3项非阻塞备注为DebugOnlyGetState当前身份判据, 失效局UI反复CanPlay异常的交互成本未知, 外部破坏Safety proof后再次安装的Harmony去重未知. 这些不写成已实机通过.
+- Release中央构建1 warning/0 errors/exit0, 7源文件构建前后hash一致. r18独立结构门禁Passed=true; Forms.dll SHA256=15960D604D95E19502AFF9F12D18259A9EE6DEF287CFC70E67F1EA058B129BF9, Forms.pck=DD8794346A6820DB278499DE45A35058F48F0194AA6FFF2DEFC28254C6056A74. 无Spire1/Watcher AssemblyRef, 无生产smoke类型, 精确10旧CustomID, 18PCK项与源本地化字节一致.
+- 新r18生产字节与已冻结且监督通过的r19第一阶段fixture字节真实独立/同挂2场效果验证全部Passed=true/exit0, 三姿态首回合各完成marker/carrier/effects与真实出牌闭环. 独立窗口2026-10-05T10:50:26+08:00至10:51:07, 同挂至10:51:49. WindowObserved=false, LogsDrained=true, SharedConfigUnchanged=true, 无未知错误. 证据G:\omp works\.tmp\forms-independent-20261005\native-r18-effects-r19-fixture\matrix-summary.json. 这不验证新typed-fault载体或Terminal/Shutdown拒绝; 不以第一阶段旧fixture冒充第二阶段新测试代码验收.
+- 持续保护已实现: modifier原生支付前/伤害前/amount前/回合边界门, 独立进程驻留Forms.FormStanceSafety的PowerCmd.Remove prefix, 仅当前live且已选Forms不可用时拒绝, teardown和非Forms局放行; shutdown理由非空; pump Always覆盖paused tree的设计. Terminal实机收敛和这些失效拒绝仍待新载体编译/监督后复测.
+- 新载体phase3正补编译窄修/双实际action proof/final raw分类. r21核心Remove/Damage/amount与非Forms控制探针同批实施, worker=01a109f7-d41f-7a93-822f-53fee6f9f8bd, supervisor=01a109f7-f801-7720-8a52-87766c35f2d2. r22控制器窄解析仍实施. 当前最多4原生DS/xhigh代理, 无其它模型授权. 安全元数据round18-to22-routes.json模型均指定global:deepseek-v4.1-flash/effort xhigh/provider gateway; 更细wb2api子路由Unknown. r22监督曾3次peer状态调用已纠偏停止, 不作为门禁; 未提前审代码, 未发现spawn或其它harness.
+- Beta未生成/交付, 不上传Workshop. UI/完整长战斗/跨进程读档/多人/真正热替换/性能仍未知. 本轮无窗口独占客户端, 不沿用2026-10-03前台授权, 不写Steam/共享配置/C:/canonical Release/Workshop/另一发布会话脚本.

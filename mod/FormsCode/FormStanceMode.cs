@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 
@@ -21,8 +22,9 @@ public static class FormStanceMode
 
     /// <summary>
     /// Non-throwing gate for native patch callbacks: true only for a selected Forms run while the
-    /// bridge is Bound. A non-Forms run and any Shutdown/Terminal race return false so the caller
-    /// can preserve native behavior instead of throwing.
+    /// bridge is Bound. Only a non-Forms run returns false to preserve native behavior; a selected
+    /// Forms run that lost the bridge is not treated as ordinary and is rejected by the
+    /// fail-closed entry points instead.
     /// </summary>
     public static bool IsSelectedAndBound(Player? player)
         => IsSelected(player) && FormStanceWatcherBridge.IsAvailable;
@@ -39,8 +41,42 @@ public static class FormStanceMode
     public static void RequireAvailable()
     {
         if (!FormStanceWatcherBridge.IsAvailable)
-            throw new InvalidOperationException("Forms unavailable: " + FormStanceWatcherBridge.UnavailableReason);
+            throw Unavailable();
     }
+
+    /// <summary>
+    /// Fail-closed gate for a model hook running in this selected Forms run. Non-Forms runs and
+    /// non-current/ended/teardown combat are allowed; only a selected run in the current live
+    /// combat whose bridge is unavailable throws.
+    /// </summary>
+    public static void ThrowIfSelectedFormsCombatUnavailable(ICombatState? combatState)
+    {
+        if (combatState == null)
+            return;
+        Player? owner = combatState.Players.FirstOrDefault();
+        if (owner == null)
+            return;
+        if (!IsSelected(owner)
+            && combatState.RunState.Modifiers.Any(modifier => modifier is FormStanceModifier) != true)
+        {
+            return;
+        }
+        CombatManager manager = CombatManager.Instance;
+        if (!manager.IsInProgress || manager.IsEnding || manager.IsOverOrEnding)
+            return;
+        if (manager.CurrentCombatId is not CombatId current
+            || !manager.IsCurrentLiveCombat(current)
+            || !ReferenceEquals(combatState, manager.DebugOnlyGetState()))
+        {
+            return;
+        }
+        if (!FormStanceWatcherBridge.IsAvailable)
+            throw Unavailable();
+    }
+
+    private static InvalidOperationException Unavailable()
+        => new("Forms unavailable: restart game process. UnavailableReason: "
+            + FormStanceWatcherBridge.UnavailableReason);
     /// <summary>
     /// Maps both the standalone Forms carrier types and (by full name, reflection-free) the
     /// optional Spire1 native stance types to a logical kind. Spire1 types are only compared by
@@ -57,6 +93,13 @@ public static class FormStanceMode
 
         switch (type.FullName)
         {
+            // Authoritative native Watcher marker FullNames (no compile-time Watcher reference).
+            case "WatcherMod.Calm":
+                return FormStanceKind.Calm;
+            case "WatcherMod.Wrath":
+                return FormStanceKind.Wrath;
+            case "WatcherMod.Divinity":
+                return FormStanceKind.Divinity;
             case "Spire1.Spire1Code.Powers.CalmPower":
                 return FormStanceKind.Calm;
             case "Spire1.Spire1Code.Powers.WrathPower":

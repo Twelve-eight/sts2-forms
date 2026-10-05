@@ -147,3 +147,5 @@ Forms 可选探测 `Spire1.Spire1Code.Interop.FormsCompatibilityEntryPoint.Dispa
 - r5-shutdown-baseline-confirmed.json为生产实现前的真实负例门禁, terminal负例尚未到达. Terminal消费者不得由测试直接调用TryBind绕过生产pump来冒充修复.
 - 持续pump挂SceneTree.Root但应能在战中暂停树仍消费AssemblyLoad通知; 核对Godot ProcessMode与真实paused/process状态后按最小方式修复, 不强行解除游戏暂停/抢前台. 源注释不得仍写仅Retryable存活.
 - Shutdown发布ShuttingDown同时应写明确非空的重启理由; 不保留上次Bound的空UnavailableReason. 生产写集新增FormStanceWatcherBridge.cs/FormStanceBridgePump.cs, 同批监督覆盖真实native terminal收敛、无重复pump、线程和成本.
+### 2026-10-05T10:53:43.4415961+08:00 实施与验证状态
+持续保护r18已经落代码并完成静态监督/中央Release构建/独立与同挂三姿态首回合实机. 失效后拒绝, 核心引擎guard与非Forms控制, Terminal收敛, 新载体final fault分类仍未实机验收; 不称动态热卸载, 不生成已验收Beta. 详细hash与证据见DEVLOG本时点段落.

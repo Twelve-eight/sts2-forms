@@ -6,7 +6,7 @@ namespace Forms.FormsCode;
 /// <summary>
 /// Known main-thread entry for a late Watcher load. The AssemblyLoad callback only sets a pending
 /// flag; this postfix (running on Godot's main thread) performs the actual Harmony bind and, while
-/// the bridge stays Retryable, starts the bounded main-thread pump so a Watcher that loads after
+/// the bridge stays Retryable or Bound, starts the bounded main-thread pump so a Watcher that loads after
 /// this menu is already ready is still consumed. When Watcher was already present at ModelDb.Init
 /// this is an idempotent no-op.
 /// </summary>

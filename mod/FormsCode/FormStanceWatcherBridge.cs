@@ -152,7 +152,12 @@ public static class FormStanceWatcherBridge
                     return true;
                 Volatile.Write(ref _assemblyLoadPending, false);
                 if (BoundIdentityStillValid())
+                {
+                    // The pending notification turned out to be a benign/identical load;
+                    // clear the provisional reason so a Bound bridge never reports a stale one.
+                    UnavailableReason = "";
                     return true;
+                }
                 // A replaced/ambiguous Watcher assembly is not hot-reloadable: fail closed and
                 // require a full process restart instead of reusing the stale MethodInfo.
                 EnterTerminalLocked(
@@ -296,6 +301,9 @@ public static class FormStanceWatcherBridge
             // 1. Publish the non-runnable state BEFORE removing any patch, and invalidate every
             //    binding generation so in-flight async callbacks can not touch native delegates.
             _state = BridgeState.ShuttingDown;
+            // Publish a concrete restart reason together with the non-runnable state: the last
+            // Bound value is empty, and a selected Forms run must never surface a blank reason.
+            UnavailableReason = "Forms bridge shut down; restart the game process";
             _bindingGeneration++;
             Volatile.Write(ref _assemblyLoadPending, false);
 
@@ -379,6 +387,7 @@ public static class FormStanceWatcherBridge
         // Notification only: no Godot/Harmony/loader-lock interaction. Release/acquire semantics
         // make the pending flag and epoch visible to the main-thread consumer.
         Volatile.Write(ref _assemblyLoadPending, true);
+        UnavailableReason = "Watcher assembly load pending; restart the game process if identity verification fails";
         Interlocked.Increment(ref _assemblyLoadEpoch);
     }
 
@@ -1269,4 +1278,4 @@ internal static class Spire1StanceNotification
             return assembly.FullName + "|MVID=unavailable(" + error.GetType().Name + ")";
         }
     }
-}
+}

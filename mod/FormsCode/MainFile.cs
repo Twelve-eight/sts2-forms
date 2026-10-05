@@ -17,6 +17,8 @@ namespace Forms.FormsCode;
 ///
 /// Lifecycle rule (round3): this owner publishes a hard unavailable state when its own patch scan
 /// is not fully successful, so a half-installed Forms can never publish a Bound bridge.
+/// Round18: the process-lifetime FormStanceSafetyGuard is installed first and explicitly, is
+/// skipped by the ordinary scan, and is part of PatchesHealthy. It is not removed by Shutdown.
 /// </summary>
 [ModInitializer(nameof(Initialize))]
 public partial class MainFile : Node
@@ -35,10 +37,12 @@ public partial class MainFile : Node
     private static bool _processExitHooked;
 
     /// <summary>
-    /// True only when every Forms-owned Harmony patch class was installed in this process.
-    /// The Watcher bridge refuses to publish Bound while this is false.
+    /// True only when every Forms-owned Harmony patch class was installed in this process and the
+    /// explicit safety owner still proves its exact PowerCmd.Remove prefix. The Watcher bridge
+    /// refuses to publish Bound while this is false.
     /// </summary>
-    public static bool PatchesHealthy => _patchesInstalled && _patchesHealthy;
+    public static bool PatchesHealthy
+        => _patchesInstalled && _patchesHealthy && FormStanceSafetyGuard.IsInstalled;
 
     public static void Initialize()
     {
@@ -54,6 +58,18 @@ public partial class MainFile : Node
 
         try
         {
+            // Earliest explicit safety install, before the ordinary scan can mask a failure.
+            FormStanceSafetyGuard.EnsureInstalled();
+        }
+        catch (Exception e)
+        {
+            MarkOwnerPatchesFailed("safety guard install failed: " + e.GetType().Name + ": " + e.Message);
+            HookProcessExit();
+            return;
+        }
+
+        try
+        {
             InstallOwnPatches();
         }
         catch (Exception e)
@@ -65,10 +81,11 @@ public partial class MainFile : Node
 
         HookProcessExit();
     }
-
     /// <summary>
     /// Scans only this assembly. Spire1's initializer never sees Forms types, and Forms never
-    /// installs patches that belong to another mod.
+    /// installs patches that belong to another mod. FormStanceSafetyGuard is explicitly installed
+    /// by Initialize and skipped here so it is neither duplicated nor removed by this owner's
+    /// UnpatchAll.
     ///
     /// Round3: all-or-nothing. A partial install rolls back this owner's patches, records the
     /// failure and marks the bridge unavailable; it never sets <see cref="PatchesHealthy"/>.
@@ -84,6 +101,8 @@ public partial class MainFile : Node
             var failures = new List<string>();
             foreach (Type type in typeof(MainFile).Assembly.GetTypes())
             {
+                if (type == typeof(FormStanceSafetyGuard))
+                    continue;
                 if (type.GetCustomAttributes(typeof(HarmonyPatch), false).Length == 0)
                     continue;
                 try
@@ -158,6 +177,10 @@ public partial class MainFile : Node
     /// Explicit teardown. Covers this owner's own patches plus the ProcessExit subscription and
     /// delegates the Watcher bridge teardown (which owns the AssemblyLoad subscription and pump).
     /// Idempotent and safe to call from ProcessExit.
+    ///
+    /// FormStanceSafetyGuard deliberately stays installed until process exit: it is the
+    /// process-lifetime fail-closed owner that must survive this teardown, and it is not a hot
+    /// unload surface. See DEVELOP.md contract section 5.
     /// </summary>
     public static void Shutdown()
     {
@@ -213,5 +236,3 @@ public partial class MainFile : Node
         }
     }
 }
-
-
