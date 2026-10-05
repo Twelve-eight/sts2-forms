@@ -1,0 +1,92 @@
+<Project Sdk="Godot.NET.Sdk/4.5.1" InitialTargets="CheckDependencyPaths">
+    <!--
+      FormsNativeSmoke is a TEST-ONLY standalone carrier mod. It compiles the previously
+      verified native smoke scenarios against the already-built production Forms.dll bytes.
+      It must never build, reference or ship Spire1.
+
+      HARD RULES enforced here:
+        - Forms.dll is referenced by a REQUIRED path property (FormsDllPath), Private=false.
+          No ProjectReference into the production Forms project, so a test build can never
+          recursively rebuild or replace production bytes.
+        - 0Harmony / sts2 come from the production game data path, Publicizer only targets sts2.
+        - No auto-deploy / publish / copy-to-mods target exists in this file. The hub moves the
+          build output into a G: isolated directory itself.
+    -->
+    <Import Project=".\Sts2PathDiscovery.props"/>
+    <PropertyGroup>
+        <TargetFramework>net9.0</TargetFramework>
+        <ImplicitUsings>true</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <Publicize>True</Publicize>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+
+        <AppOutputBase>$(MSBuildProjectDirectory)\</AppOutputBase>
+        <PathMap>$(AppOutputBase)=.\</PathMap>
+        <GodotDisabledSourceGenerators>GodotPluginsInitializer</GodotDisabledSourceGenerators>
+
+        <!-- Assembly name is intentionally the manifest id so the game's mod loader finds it. -->
+        <AssemblyName>FormsNativeSmoke</AssemblyName>
+        <RootNamespace>FormsNativeSmoke</RootNamespace>
+
+        <!-- Defence in depth: even if a parent Directory.Build.props sets these, the test
+             carrier must never copy/publish into a game install. -->
+        <CopyToModsFolderOnBuild>false</CopyToModsFolderOnBuild>
+        <CopyQuickPck>false</CopyQuickPck>
+        <GodotPublish>false</GodotPublish>
+        <PublishReadyToRun>false</PublishReadyToRun>
+    </PropertyGroup>
+
+    <PropertyGroup>
+        <NoWarn>$(NoWarn);MSB3270;STS002</NoWarn>
+    </PropertyGroup>
+
+    <ItemGroup Condition="Exists('$(Sts2DataDir)')">
+        <Reference Include="0Harmony">
+            <HintPath>$(Sts2DataDir)/0Harmony.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="sts2">
+            <HintPath>$(Sts2DataDir)/sts2.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+    </ItemGroup>
+
+    <ItemGroup Condition="$(Publicize)">
+        <PackageReference Include="Krafs.Publicizer" Version="2.3.0" PrivateAssets="All"/>
+        <Publicize Include="sts2" IncludeVirtualMembers="false" IncludeCompilerGeneratedMembers="false" />
+    </ItemGroup>
+
+    <!-- Production Forms bytes: REQUIRED path, never a project reference. -->
+    <ItemGroup Condition="Exists('$(FormsDllPath)')">
+        <Reference Include="Forms">
+            <HintPath>$(FormsDllPath)</HintPath>
+            <Private>false</Private>
+        </Reference>
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Alchyr.Sts2.BaseLib" Version="3.4.5" PrivateAssets="All"/>
+        <!-- ModAnalyzers deliberately omitted: this test-only carrier has no localization tables. -->
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Remove="FormsNativeSmoke/**" />
+        <EmbeddedResource Remove="FormsNativeSmoke/**" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <None Include="FormsNativeSmoke.json" />
+        <None Include="project.godot"/>
+    </ItemGroup>
+
+    <Target Name="CheckDependencyPaths">
+        <Error
+            Text=" Slay the Spire 2 data not found at path '$(Sts2DataDir)'"
+            Condition="'$(Sts2DataDir)' == '' or !Exists('$(Sts2DataDir)')" />
+        <Error
+            Text=" FormsDllPath is required and must point at the already-built production Forms.dll. Received: '$(FormsDllPath)'"
+            Condition="'$(FormsDllPath)' == '' or !Exists('$(FormsDllPath)')" />
+    </Target>
+
+    <!-- No Publish / auto-deploy / copy-to-mods target. Deployment is the hub's job. -->
+</Project>

@@ -1,0 +1,21 @@
+{
+  "id": "FormsNativeSmoke",
+  "name": "Forms Native Smoke (TEST ONLY)",
+  "author": "Twelve-eight",
+  "description": "TEST-ONLY native smoke carrier for the standalone Forms mod. Requires BaseLib and Forms. Not a gameplay mod; only runs when the hub passes an explicit smoke argument and writes JSON evidence under an isolated G: directory.",
+  "version": "0.0.1",
+  "min_game_version": "0.111.0",
+  "has_pck": false,
+  "has_dll": true,
+  "dependencies": [
+    {
+      "id": "BaseLib",
+      "min_version": "3.4.5"
+    },
+    {
+      "id": "Forms",
+      "min_version": "0.1.0"
+    }
+  ],
+  "affects_gameplay": false
+}
