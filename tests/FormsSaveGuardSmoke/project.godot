@@ -1,0 +1,15 @@
+; TEST-ONLY Godot project for the FormsSaveGuardSmoke carrier mod.
+config_version=5
+
+[application]
+
+config/name="FormsSaveGuardSmoke"
+config/features=PackedStringArray("4.5", "C#", "Mobile")
+
+[dotnet]
+
+project/assembly_name="FormsSaveGuardSmoke"
+
+[rendering]
+
+renderer/rendering_method="mobile"

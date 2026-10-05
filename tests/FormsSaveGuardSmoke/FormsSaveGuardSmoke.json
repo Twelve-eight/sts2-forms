@@ -1,0 +1,17 @@
+{
+  "id": "FormsSaveGuardSmoke",
+  "name": "Forms Save Guard Smoke (TEST ONLY)",
+  "author": "Twelve-eight",
+  "description": "TEST-ONLY carrier for the Spire1 Forms missing-modifier save guard. Requires BaseLib only; it never references Forms or Spire1 at compile time. Only runs when the hub passes an explicit smoke argument and writes JSON evidence under an isolated G: directory.",
+  "version": "0.0.1",
+  "min_game_version": "0.111.0",
+  "has_pck": false,
+  "has_dll": true,
+  "dependencies": [
+    {
+      "id": "BaseLib",
+      "min_version": "3.4.5"
+    }
+  ],
+  "affects_gameplay": false
+}

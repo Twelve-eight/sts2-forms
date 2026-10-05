@@ -72,3 +72,15 @@
 - 中央结构验证器首次调用继承旧LASTEXITCODE导致控制器误报, 已改显式exit0并重新执行通过; 保留真实Passed字段与重新输出, 不把该控制器问题算mod缺陷. Smoke报告解析器历史正例Passed=true/缺报告负例Passed=false, 只验证解析器, 不是新游戏验收.
 - 独占客户端G:\omp works\.tmp\forms-independent-20261005\native-client-20261005-01仅headless/新APPDATA/GSE/TEMP, 未沿用过期前台授权. 不写Steam/共享mod_configs/C:/canonicalRelease/Workshop/另一发布会话脚本. 未上传/发布Workshop.
 - 待验收: 新字节独立三姿态效果, 同名多程序集fail-closed和重复初始化/关闭, 实际Harmony raw修正解析保护, Spire1新DLL/PCK+交叉启动. 可见UI/完整长战斗/跨进程旧档/多人/真正热卸载/性能均未通过.
+## 2026-10-05 接续中央锚点 2026-10-05T08:28:06.3120143+08:00
+
+- r5独立首回合效果与生命周期实机已收割, 当前r5+r8交叉启动8/8 passed且共享配置不变. 细证据与进行中面见 G:\omp works\Sts\sts2-spire1\docs\reports\forms-independent-20261005\central-progress-20261005.md.
+- r10源码确认战中绑定丢失后静默回落的P0缺口, 正先做原生复现. 不以已通过的菜单生命周期检查替代此面. 独立Beta未生成, 重加载安全未验收.
+- r9SaveGuard真实编译剩2errors, r12Task等待窄修已过worker原生门禁待监督. raw反序列化实机仍未知. 子代理只global:deepseek-v4.1-flash/xhigh/实际provider gateway, 细wb2api子路由Unknown, 并发不超4, 无再委派.
+
+## 2026-10-05 中央raw存档修正解析验证 2026-10-05T09:09:07.9945653+08:00
+
+- SaveGuardSmoke r12修复经原生worker completed门禁与SUPERVISION_PASS后, 真实中央构建0 warnings/0 errors/exit0, 独立载体无Forms/Spire1/Watcher AssemblyRef, manifest仅BaseLib.
+- 新字节r5Forms+r8Spire1实际3场反序列化烟测全部passed/exit0/无窗口/共享配置hash不变: g1缺Forms, g2缺Watcher, g3全组合. 每场真实调用ModifierModel.FromSerializable并覆盖owner命中/精确旧Form修正/vanilla正常往返/其它未知modifier仍Deprecated, 四项checks均passed, finalPassed=true. 证据 G:\omp works\.tmp\forms-independent-20261005\native-r5-r8-saveguard-r12. 不当作真实完整存档跨进程读档验收.
+- 中央r13控制器已真实收割SUPERVISION_PASS, 16个saveguard解析器夹具和12个绑定loss解析器夹具全部与期望匹配, 只是合成解析器检查. 新脚本SHA256 38E6157B8F2A279A13CC47F4DE2D90C0CAF415CD1F7179824E126843717572C0. 夹具由主会话生成, 不是子代理越写白名单.
+- r14原生绑定loss载体中央compile-only 6warnings/0errors/exit0, 源码26CBCBC1D32855F197DDD2ABE3297F1FC98C55F5C72F0D64A090A134582C2500, 静态监督仍待收割. 尚未产生战中失效实机复现, 不称P0已经关闭.

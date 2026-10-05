@@ -1,0 +1,74 @@
+<Project Sdk="Godot.NET.Sdk/4.5.1" InitialTargets="CheckDependencyPaths">
+    <!--
+      FormsSaveGuardSmoke is a TEST-ONLY standalone carrier mod.
+
+      HARD RULES enforced here:
+        - No compile-time reference to Forms or Spire1. The guard under test belongs to the
+          production Spire1.dll loaded by the mod loader; this carrier only exercises the engine's
+          real ModifierModel.FromSerializable path after that guard is installed.
+        - 0Harmony / sts2 come from the production game data path, Publicizer only targets sts2.
+        - No auto-deploy / publish / copy-to-mods target exists in this file.
+    -->
+    <Import Project=".\Sts2PathDiscovery.props"/>
+    <PropertyGroup>
+        <TargetFramework>net9.0</TargetFramework>
+        <ImplicitUsings>true</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <Publicize>True</Publicize>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+
+        <AppOutputBase>$(MSBuildProjectDirectory)\</AppOutputBase>
+        <PathMap>$(AppOutputBase)=.\</PathMap>
+        <GodotDisabledSourceGenerators>GodotPluginsInitializer</GodotDisabledSourceGenerators>
+
+        <AssemblyName>FormsSaveGuardSmoke</AssemblyName>
+        <RootNamespace>FormsSaveGuardSmoke</RootNamespace>
+
+        <CopyToModsFolderOnBuild>false</CopyToModsFolderOnBuild>
+        <CopyQuickPck>false</CopyQuickPck>
+        <GodotPublish>false</GodotPublish>
+        <PublishReadyToRun>false</PublishReadyToRun>
+    </PropertyGroup>
+
+    <PropertyGroup>
+        <NoWarn>$(NoWarn);MSB3270;STS002</NoWarn>
+    </PropertyGroup>
+
+    <ItemGroup Condition="Exists('$(Sts2DataDir)')">
+        <Reference Include="0Harmony">
+            <HintPath>$(Sts2DataDir)/0Harmony.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="sts2">
+            <HintPath>$(Sts2DataDir)/sts2.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+    </ItemGroup>
+
+    <ItemGroup Condition="$(Publicize)">
+        <PackageReference Include="Krafs.Publicizer" Version="2.3.0" PrivateAssets="All"/>
+        <Publicize Include="sts2" IncludeVirtualMembers="false" IncludeCompilerGeneratedMembers="false" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Alchyr.Sts2.BaseLib" Version="3.4.5" PrivateAssets="All"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Remove="FormsSaveGuardSmoke/**" />
+        <EmbeddedResource Remove="FormsSaveGuardSmoke/**" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <None Include="FormsSaveGuardSmoke.json" />
+        <None Include="project.godot"/>
+    </ItemGroup>
+
+    <Target Name="CheckDependencyPaths">
+        <Error
+            Text=" Slay the Spire 2 data not found at path '$(Sts2DataDir)'"
+            Condition="'$(Sts2DataDir)' == '' or !Exists('$(Sts2DataDir)')" />
+    </Target>
+
+    <!-- No Publish / auto-deploy / copy-to-mods target. Deployment is the hub's job. -->
+</Project>

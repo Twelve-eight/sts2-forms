@@ -1,0 +1,6 @@
+<Project>
+    <PropertyGroup>
+        <!-- TEST-ONLY carrier: deliberately NO GodotPath here. This project has no export-pack /
+             Publish target, so it must never need the MegaDot executable (which lives on C:). -->
+    </PropertyGroup>
+</Project>
