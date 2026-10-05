@@ -58,3 +58,12 @@ description: 验证 sts2-forms 独立 mod 的构建,程序集身份,PCK 资源,H
 ## 权限边界
 
 本技能不授权未来自动启动可见游戏,写 Steam 副本,改共享 `mod_configs`,自动切换模型/路由或启用未指定计费路由.
+## 2026-10-05 实机烟测的易错门禁
+
+- `PlayCardAction.ExecuteAction` 在 `CanPlay` 或 `IsValidTarget` 不通过时会 Cancel 并返回, 但 `GameAction.Execute` 的 finally 可能仍把 State 置为 Finished 并完成 CompletionTask. 完成不等于真实出牌; 入场必须有实际 marker/carrier/effects, 普通牌以 CardPlay history 等实际副作用证明. `CardLeftHand` 单独也不足以证明成功, 特别是 pile 为 null 时.
+- 当前 Watcher `Crescendo` 与 `Tranquility` 的 `TargetType.None` 要传 null; Strike 的 `AnyEnemy` 才传敌方目标. 不给全部牌同一个 enemy 参数. 失效后不要在创建/入手测试牌的诊断中预调用 CanPlay, 否则提前消耗真实 action 的 guard 故障路径.
+- 本机 `TaskHelper.RunSafely` 对异常仍发布 `UnobservedFault`, 即使外层等待了 GameAction. 预期 fail-closed 异常必须保留 raw 证据, 并按 Exception reference identity 关联到已执行/已settled的真实 action; 不准按 Forms 文本吞掉所有异常. timeout/pending/无fault cancelled仍不是显式拒绝.
+- 不能只检测能量增加: fail-closed 时能量支付下降, HP/block/marker/power/history变化同样是不安全副作用. 当前真实r5 Shutdown负例已在 `G:\omp works\.tmp\forms-independent-20261005\r5-shutdown-baseline-confirmed.json` 记录, 此负例不是安全验收.
+- Godot SDK可重写 `IntermediateOutputPath` 回 `.godot/mono/temp/obj`; 仅给 `BaseIntermediateOutputPath` 不保证obj隔离. 同时显式设置 OutputPath, BaseIntermediateOutputPath, IntermediateOutputPath, MSBuildProjectExtensionsPath 到G:独占隔离目录, 并核对实际MSBuild属性.
+- PowerShell变量大小写不敏感, 不能把 `$error` 或 `$pid` 当本地普通变量. 控制器r13的 `$error` 在实际启动前已真实失败; r20窄修改 `$launchError` 后实际启动成功, 原故障现场保留. AST通过不能代替跑到Process.Start.
+- pump挂SceneTree.Root不自动证明战中/暂停树中持续运行. `ProcessMode.Inherit` 在暂停场景的行为需记录真实paused/process证据; 不在测试直接调 TryBind 掩盖生产消费问题. Terminal/Shutdown与故意进程驻留Safety owner须分别记录, 不称真热卸载.

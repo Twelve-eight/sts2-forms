@@ -99,3 +99,10 @@
 - r16监督另确认TaskHelper.RunSafely对GameAction异常仍发布UnobservedFault, 当前runner会把将来的预期重启拒绝也判失败. 这是待补的测试关联面, 未实机验证, 不为变绿吞掉其它fault.
 - r17当前live/teardown只读研究完成并已收割. 不使用CombatState.IsLiveCombat恒true或单独IsEnding判live. 持续保护契约已写入DEVELOP. r18同批只研究等待BASELINE_CONFIRMED, 还未获r5真实负例门禁, 不准提前改生产.
 - 所查原生会话实际模型global:deepseek-v4.1-flash, effort xhigh, provider gateway; 工具目录声明wb2api, 更细子路由未暴露记Unknown. 并发最多4, 禁止子代理再委派/其它harness/模型回退.
+## 2026-10-05 10:19 已选局真实Shutdown负例与新增战中pump疑点
+
+- r19 fixture-only真实wait/同批监督FIXTURE_SUPERVISION_PASS. 修正None牌应传null、Cancel可能被finally覆盖Finished的假完成; 生产r5不变. fixture carrier中央构建6warnings/0errors/exit0, DLL0710D848CB53DA4E176A326ACA91E2D1197A85B7214744FD14DE19E6B6EB32BD; 新构建明确IntermediateOutputPath, 避免Godot SDK把obj重新写repo忽略目录.
+- r5 Shutdown真实负例已确认: 2026-10-05 10:14:57至10:15:23, 已选Forms局真实Crescendo进入Wrath与三个carrier/effects成立后, 调MainFile.Shutdown, 实际Strike仍完成且支付1能量(2->1)/造成14伤害, Tranquility随后原生切Calm; regressionObserved=true且safetyPassed=false. 无窗口, 日志排空, 共享config不变. r5-shutdown-baseline-confirmed.json记录冻结生产/载体hash与原始JSON. 此证明允许r18生产保护实现, 不是安全通过.
+- terminal同载体2026-10-05 10:14:03至10:14:57真实进入Wrath成功, 但复制Watcher后的UnavailableReason仍空且未到identity changed收敛, 尚未执行两个失效后probe, 故不可称terminal负例已复现. pending可使IsAvailable=false但状态消费者未收敛的疑点待查. 不直接在测试中调用TryBind掩盖生产pump问题.
+- 生产pump确实挂SceneTree.Root, 不是菜单子节点; 默认ProcessMode继承导致暂停树中不运行的可能性待查真实暂停属性与权威API. 持续消费必须覆盖战中/暂停, 仍保持每帧O(1)/主线程/有界扫描. Shutdown也须保留非空重启理由而非上次Bound的空reason. 这些新增源证据与运行边界将由r18同批实现/监督覆盖, 不自行宣称因果已验证.
+- r19第二阶段开始严格typed fault与action实际异常reference identity关联, 保留raw证据; expected拒绝不可按字符串吞掉其它fault, 能量支付下降也不能忽略. Lifecycle需证明故意驻留安全owner, 两旧owner清0. 此面尚未代码/实机验收.
