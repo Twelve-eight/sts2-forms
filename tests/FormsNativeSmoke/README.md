@@ -45,8 +45,14 @@
 3. 从已加载 Watcher 的 `Location` 读字节并 `Assembly.Load(byte[])`, 造出同 simple-name
    不同身份的程序集; 等真实主线程 pump 帧消费 `AssemblyLoad` 通知, 核对 bridge 不再
    Available 且进入 Terminal (需要重启).
-4. 最后 `MainFile.Shutdown()` / `FormStanceWatcherBridge.Shutdown()` 各调用两次,
-   核对两个 owner 无残留 patch.
+4. 通过 Harmony 真实元数据核对 `Forms.FormStanceSafety` owner 在真实目标
+   `PowerCmd.Remove(PowerModel?)` 上精确 1 个 prefix, 并核对 prefix 的声明类型
+   `Forms.FormsCode.FormStanceSafetyGuard` 与方法名 `RemovePrefix`; 重复 `MainFile.Initialize()`
+   前后 target / patch type / declaring method / RemoveMethodIdentity 与数量均不变; 最后
+   `MainFile.Shutdown()` / `FormStanceWatcherBridge.Shutdown()` 各调用两次, 核对两个原 owner
+   (`Forms` / `Forms.FormStanceMode.Watcher`) 无残留 patch, 而 `Forms.FormStanceSafety` 作为
+   故意进程驻留 guard 仍存活且数量 1. 不直接调用 prefix 冒充安装. 该 guard 是进程寿命驻留,
+   不是可热卸载补丁; 不声称实机已验收.
 
 **诚实边界**: 第 3 项只证明"同名多程序集隔离"; 它不是真正的卸载或热替换验证.
 `Assembly.Load(byte[])` 的程序集无法从默认 load context 卸载, 因此副本会常驻,
@@ -64,9 +70,34 @@
    `Forms.FormsCode.MainFile.Shutdown()`, 等待真实主线程 pump 确认桥不可用.
 3. 桥失效后不再补能, 依次打真实 `WATCHER_STRIKE_P` 与真实 `WatcherMod.WatcherTranquility`,
    记录是否显式拒绝并给出重启理由, 以及是否出现原生 Wrath 2x 伤害 / 姿态 mutation / 能量变化.
+   `PlayCardAction` 的目标参数按真实 `card.TargetType` 决定: `WatcherCrescendo` / `WatcherTranquility`
+   为 `TargetType.None`, 必须传 null target (传敌方 target 会被 `IsValidTarget` 判 false, action
+   Cancel 后仍可能标记 Finished, 出现 "completed 但没真正出牌" 的假阳性); `WATCHER_STRIKE_P` 为
+   `TargetType.AnyEnemy`, 仍传敌方 target.
    姿态判定只取失效后仍可读的原始 owner Power 实例 FullName marker 集合 (`WatcherMod.Wrath` /
    `WatcherMod.Calm` / `WatcherMod.Divinity`), 不依赖失效的 Watcher 桥; 原始证据不可确定时
    单独记录为未知且 `safetyPassed` 保持 false.
+
+   `nextStrike` / `stanceChangeProbe` 各自输出 `actualCardHistory`, 按同一个真实 `CardModel` 对象的
+   `ReferenceEquals` 从真实 `CardPlayStarted` / `CardPlayFinished` 历史读取, 不使用固定 Strike
+   reader 证明 Tranquility. 字段: `card` (友好入口), `cardTypeFullName` (真实类型),
+   `cardInstanceIdentity` (非空对象身份), `observedByCardReference`, 以及
+   `beforeStartedCount` / `afterStartedCount` / `beforeFinishedCount` / `afterFinishedCount`.
+   两 action 被拒时四个 count 前后必须相等; 任一 started/finished 增量即 regression. 历史未知
+   视为失败, 不放宽. `watcherStrikeHistory` 字段语义保持不变.
+
+入场诊断字段: `entryBefore` / `entryAfter` 快照与 `action.targetDiagnostics`
+(targetType / requestedTargetPresent / actionTargetPresent / isValidTarget; 入场阶段额外记录
+canPlay / unplayableReason / preventer / canPlayTargeting). 桥失效后 `CanPlay` 不预调用, 只写
+canPlayDeferred, 以免消费真实 action 的故障路径.
+
+Typed fault 门禁: `TaskHelper.UnobservedFault` 现在保留原始 Exception 对象 (sequence / observedUtc /
+exceptionType / exception 文本). 预期的 Forms 重启拒绝只有在 (1) 真实下一张牌已执行且 CompletionTask
+已 settle, (2) 该 Exception 对象与 action 故障 root/wrapper 满足 reference identity (允许展开
+AggregateException), (3) 明确 Forms-unavailable + restart 时, 才从 unexpected 分出到
+`expectedRejections`. `unexpectedUnobservedFaults` 必须为空才通过; 不按文本吞异常, timeout/pending/
+cancelled-without-fault 仍失败. 失效后判据: 能量变化按双向检测 (支付下降也算), 并核对玩家 HP/Block、
+owner power marker 集合、真实 card-play history; 任一变化即 regression, `safetyPassed=false`.
 
 JSON 固定字段: `testOnly`, `status`, `scenario`, `formsBoundBefore`, `selectedBefore`,
 `bindingStateAfter`, `unavailableReason`, `before`/`after` 快照, `action`/`exception`,
@@ -78,7 +109,9 @@ JSON 固定字段: `testOnly`, `status`, `scenario`, `formsBoundBefore`, `select
 `regressionObserved=true` 且安全门失败.
 
 **诚实边界**: 同 Lifecycle 场景, `Assembly.Load(byte[])` 不是真正的卸载或热替换;
-副本常驻, 只证明桥停止暴露旧绑定并要求重启进程.
+副本常驻, 只证明桥停止暴露旧绑定并要求重启进程. 本 README 描述的 typed 异常门禁、
+actualCardHistory 与 safety guard 精确身份均已完成候选审修, 但尚未在实机/中央验证中验收;
+不得据此声明实机通过.
 
 ## 不得为了变绿而删除的语义
 

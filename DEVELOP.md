@@ -149,3 +149,28 @@ Forms 可选探测 `Spire1.Spire1Code.Interop.FormsCompatibilityEntryPoint.Dispa
 - Shutdown发布ShuttingDown同时应写明确非空的重启理由; 不保留上次Bound的空UnavailableReason. 生产写集新增FormStanceWatcherBridge.cs/FormStanceBridgePump.cs, 同批监督覆盖真实native terminal收敛、无重复pump、线程和成本.
 ### 2026-10-05T10:53:43.4415961+08:00 实施与验证状态
 持续保护r18已经落代码并完成静态监督/中央Release构建/独立与同挂三姿态首回合实机. 失效后拒绝, 核心引擎guard与非Forms控制, Terminal收敛, 新载体final fault分类仍未实机验收; 不称动态热卸载, 不生成已验收Beta. 详细hash与证据见DEVLOG本时点段落.
+
+## 2026-10-05T11:31:51.7816034+08:00 失效载体phase4窄修计划
+- 依据phase3混合异常真实反射负例和Tranquility历史源码发现, 同批复用DS/xhigh实现01a109cb-2810-7463-b8c0-eccd6b48ff4f与监督01a109cb-4e3e-7fe1-82dc-41594288b07f. 只修两测试源, 保持双实际action/无副作用/final drain; 所有异常分支逐leaf批准, 不吞无关siblings; 补Tranquility真实CardPlayFinished历史. 监督必须wait当前阶段completed后审, 主会话正反例和实机集中验证. 初始派发自编请求被语言检查拒绝U+3001, 已仅改该自编请求标点并重过检查, 未修改代码证据.
+
+
+## 2026-10-05T12:41:45.6518432+08:00 Terminal新实机反例后的消费者修复契约
+- r18 Shutdown及独立lifecycle已分别由真实隔离无窗口游戏通过, 不覆盖Terminal. Terminal重复Watcher后40秒持续pending/无Terminal, 新真实失败证据native-r18-terminal-r27/b1-terminal. 不能把ProcessMode.Always源码当持续消费已验收.
+- r30生产消费者必须使用真实可持续的主线程入口, 包括paused SceneTree, 不依赖测试TryBind/PumpTick. 保持正常Bound每帧O(1), 仅pending/epoch触发一次身份扫描, Retryable有界预算, 不解除暂停/不改其它node. AssemblyLoad只发托管通知. 重复初始化不叠消费者, Terminal/Shutdown必须正确退订/停止且Godot访问仅主线程.
+- 动态C# Node的源码override与已注册真实引擎processing是不同证据等级. 根因需引用权威资料或runtime状态证明; 新源码先静态监督, 再中央编译/结构门禁与新字节实机.
+- 新字节重新覆盖三形态正常效果, Shutdown拒绝, Terminal收敛及真实双action拒绝, lifecycle安全owner身份, 交叉启动与core3命令/普通局控制. UI额外fault不按消息吞掉. 不把未执行probe或pending当安全通过.
+## 2026-10-05T13:27:23.9401327+08:00 r30真实Terminal收敛后的查询/动作分离契约
+- 真实运行native-r30-terminal-r27/b1-terminal在13:19:57至13:20:21已收敛Watcher identity changed, 非原40秒pending. 总验收仍failed/exit1, 保留全部raw与额外UI异常. NEndTurnButton.HasPlayableCard与NCard更新颜色经CardModel.CanPlay调用ShouldPlay抛异常, 是生产查询路径缺陷, 不放宽故障分类.
+- r33将只读可玩性查询与真实动作边界分离. 已选当前live Forms失效时ShouldPlay返回false而不抛; 实际PlayCardAction.ExecuteAction在任何UI刷新/支付/历史/效果之前由稳定引擎显式持久Safety prefix抛同一明确重启异常. 权威确切签名/执行顺序先核对本机引擎, 不发明API. 未选局/Bound/非当前/ending/teardown保持原行为.
+- 沿用Forms.FormStanceSafety owner, 精确安装两个prefix: PowerCmd.Remove与实际PlayCardAction.ExecuteAction. 单个Remove prefix仍恰1, 新动作prefix也恰1; owner总数改为2且重复Initialize/Shutdown后精确元数据身份均稳定. Bridge发布Bound必须验证两条防线. 不新造Watcher硬引用, 不改pump/effects/IDs/PCK/Spire1.
+- 主会话集中构建/结构/新字节实机, Terminal及Shutdown双实际动作明确拒绝与无副作用, UI无额外fault, 正常三形态独立/同挂, 生命周期与核心guard/普通局控制分别验收. 未到这些门禁不发Beta. 测试不主动消费绑定通知.
+## 2026-10-05T15:46:54.5671853+08:00 r40 构建, 隔离回归与 Beta 边界
+
+此前第 8 节中的“本轮不构建, 不测试”是切分早期快照, 不覆盖本增量已落盘的 r40 证据。当前仅以下面列出的字节与证据为准:
+
+- 独立仓 `G:\omp works\Sts\sts2-forms` 的 r40 构建输出在 `G:\omp works\.tmp\forms-independent-20261005\forms-build-r40`; 编译器报告 1 warning / 0 errors, 无编译错误. warning 为 `DemonFormPower.cs:214` CS1998, 不在本轮静默修正.
+- Forms DLL 不引用 Spire1 或 Watcher 程序集; `Forms.json` 只声明 `BaseLib >= 3.4.5`. Watcher 通过运行时反射桥接, 不是编译前置或 manifest 硬依赖. 10 个旧 `SPIRE1-*` CustomID 保持不变.
+- 静态门禁证据为 `G:\omp works\.tmp\forms-independent-20261005\forms-independent-r40-gates.json`, `Passed=true`. 它只覆盖 PE/PCK/manifest/资源身份, 不替代实机行为.
+- r40 隔离实机证据为 `G:\omp works\.tmp\forms-independent-20261005\native-r40-effects-r40`, `native-r40-lifecycle-r40`, `native-r40-runtime-safety-r40`, `native-r40-unselected-r40`, `native-r40-shutdown-r40`, `native-r40-terminal-r40`, `native-r40-r8-startup-matrix-r40`; 这些场景均在 G: 无窗口客户端完成并通过控制器的 exit/log/config 门禁. 不将其扩大为 UI, 长战斗, 存档, 多人或性能验收.
+- 独立 Beta 目录 `G:\omp works\.tmp\forms-independent-20261005\Forms-Beta-20261005-r40` 与 zip 只含 `Forms.dll`, `Forms.pck`, `Forms.json`. zip SHA256 为 `187BAE55A0B8F7E31E0C9FE5775CDBBA45EA65364AE70E57FCAC0B59E116228B`; 逐成员证据见 `G:\omp works\.tmp\forms-independent-20261005\Forms-Beta-20261005-r40-evidence.json`.
+- 使用方式仍需兼容的 Watcher mod 才会提供形态入口; 缺 Watcher 不应被解释为 Forms DLL 加载失败. 本契约不承诺真正程序集热替换, 失效策略为 fail closed 并要求重启.

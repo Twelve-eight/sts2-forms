@@ -17,8 +17,9 @@ namespace Forms.FormsCode;
 ///
 /// Lifecycle rule (round3): this owner publishes a hard unavailable state when its own patch scan
 /// is not fully successful, so a half-installed Forms can never publish a Bound bridge.
-/// Round18: the process-lifetime FormStanceSafetyGuard is installed first and explicitly, is
-/// skipped by the ordinary scan, and is part of PatchesHealthy. It is not removed by Shutdown.
+/// Round18/r33: the process-lifetime FormStanceSafetyGuard is installed first and explicitly,
+/// installs exactly two prefixes (PowerCmd.Remove and PlayCardAction.ExecuteAction), is skipped
+/// by the ordinary scan, and is part of PatchesHealthy. It is not removed by Shutdown.
 /// </summary>
 [ModInitializer(nameof(Initialize))]
 public partial class MainFile : Node
@@ -38,8 +39,8 @@ public partial class MainFile : Node
 
     /// <summary>
     /// True only when every Forms-owned Harmony patch class was installed in this process and the
-    /// explicit safety owner still proves its exact PowerCmd.Remove prefix. The Watcher bridge
-    /// refuses to publish Bound while this is false.
+    /// explicit safety owner still proves exactly one prefix on each of PowerCmd.Remove and
+    /// PlayCardAction.ExecuteAction. The Watcher bridge refuses to publish Bound while this is false.
     /// </summary>
     public static bool PatchesHealthy
         => _patchesInstalled && _patchesHealthy && FormStanceSafetyGuard.IsInstalled;
@@ -84,8 +85,8 @@ public partial class MainFile : Node
     /// <summary>
     /// Scans only this assembly. Spire1's initializer never sees Forms types, and Forms never
     /// installs patches that belong to another mod. FormStanceSafetyGuard is explicitly installed
-    /// by Initialize and skipped here so it is neither duplicated nor removed by this owner's
-    /// UnpatchAll.
+    /// by Initialize (both safety prefixes) and skipped here so it is neither duplicated nor
+    /// removed by this owner's UnpatchAll.
     ///
     /// Round3: all-or-nothing. A partial install rolls back this owner's patches, records the
     /// failure and marks the bridge unavailable; it never sets <see cref="PatchesHealthy"/>.

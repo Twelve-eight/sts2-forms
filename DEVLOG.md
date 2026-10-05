@@ -121,3 +121,61 @@
 - 持续保护已实现: modifier原生支付前/伤害前/amount前/回合边界门, 独立进程驻留Forms.FormStanceSafety的PowerCmd.Remove prefix, 仅当前live且已选Forms不可用时拒绝, teardown和非Forms局放行; shutdown理由非空; pump Always覆盖paused tree的设计. Terminal实机收敛和这些失效拒绝仍待新载体编译/监督后复测.
 - 新载体phase3正补编译窄修/双实际action proof/final raw分类. r21核心Remove/Damage/amount与非Forms控制探针同批实施, worker=01a109f7-d41f-7a93-822f-53fee6f9f8bd, supervisor=01a109f7-f801-7720-8a52-87766c35f2d2. r22控制器窄解析仍实施. 当前最多4原生DS/xhigh代理, 无其它模型授权. 安全元数据round18-to22-routes.json模型均指定global:deepseek-v4.1-flash/effort xhigh/provider gateway; 更细wb2api子路由Unknown. r22监督曾3次peer状态调用已纠偏停止, 不作为门禁; 未提前审代码, 未发现spawn或其它harness.
 - Beta未生成/交付, 不上传Workshop. UI/完整长战斗/跨进程读档/多人/真正热替换/性能仍未知. 本轮无窗口独占客户端, 不沿用2026-10-03前台授权, 不写Steam/共享配置/C:/canonical Release/Workshop/另一发布会话脚本.
+## 2026-10-05T11:38:37.7726081+08:00 实际模型元数据纠错与隔离
+- 上一条round19-phase4-to23-routes.json核验使用不共享读取导致三个活动session读取失败, 得到空模型数组; 不能把空数组/计数0当模型或无越界证明. 下述更正替代上一段六会话均DS的错误记录.
+- 用只读FileShare.ReadWrite读取安全turn_context及时间后, route-context-diagnostic-20261005.json确认多个后续轮次实际ovoapi:6.1sol/max. r19实现从10:47:46+08:00后续阶段, r19监督11:11:15及11:32:06, r23实现11:11:15, r23监督11:29:56均不是用户指定DS. r21监督11:11:15也错误. 原spawn曾正确不能证明send/resume后的每轮仍正确.
+- 已关闭全部相关活动代理, 当前0并发. 受影响候选保留G: model-route-quarantine-1137快照, 不reset源码, 不丢落盘. 原阶段监督与受影响实现不作交付证据. r23中央夹具实际55项匹配是本地机械输出, 不足以重新赋予错误路由产物有效身份.
+- 主会话误将旧route快照当本阶段证据, 现明确撤回该模型宣称. 重新显式指定DS的新原生会话必须逐轮安全metadata验证, 不改配置/路由/回退. 先做无生产代码的原生固定模型预检; 若不能保持指定模型, 停滞开发并留断点.
+
+## 2026-10-05T12:23:32.0329319+08:00 接续收割与跨动作异常归属返工
+- 主hub真实native wait收割r24监督completed/SUPERVISION_PASS与r25监督completed/NEEDS_REWORK, 非超时; 两会话已close. r24冻结hash E3C93A5FDD15C1D59AE97A0D3091CD0D5E4160AAF5BD2F89599A596F7344B2C1, 中央64项JSON正反例均匹配. 此为解析/静态证据, 不是失效实机通过.
+- r25 P1: 场景及final fault门把两个合法action root的leaf取并集, 可吞跨action组合. 旧38项纯helper夹具没有多approvedRoots面, 上条compound通过不覆盖此面. 中央新14项真实编译multi-root helper夹具复现其中3项期望false实际true; 原始证据 G:\omp works\.tmp\forms-independent-20261005\r25-approved-roots-baseline-r27.json. 这是隔离反例, 非游戏实机; r25整体不可接受, 不启动失效验收冒充通过.
+- 新同批r27只修测试FormNativeSmokeRunner.cs单root归属: 实现01a10a4c-2e1b-7723-bead-c370c0899e83, 监督01a10a4c-4de7-7980-9f5f-1ef848fe7222. 唯一报告与请求在fault-single-root-r27; 监督须hub真正wait实现completed后开始. 生产r18代码/字节未改.
+- r26全载体中央构建已收割6 warnings/0 errors/exit0, 7项目源hash不变; 编译并不等于核心guard验收. r26监督在门禁后超过10分钟仍只有WAITING_GATE未增量报告, 已发2分钟限时落盘结束通知; 未收尾/未检查面不可当PASS.
+- 当前三会话各轮实际global:deepseek-v4.1-flash/xhigh, provider gateway; catalog wb2api, finer route Unknown, 无spawn/同行harness, 证据agent-route-r27-start.json. 并发3且上限4. 不沿用过期前台授权, 仅G:独占headless客户端. 不写Steam/共享配置/C:/canonical Release/Workshop/另一发布会话脚本. Beta仍未生成.
+## 2026-10-05T12:30:55.3495520+08:00 r27中央验收与r26收尾返工
+- r27同批监督已真实native wait completed/SUPERVISION_PASS并close; 原实现已close. r27-only中央构建6 warnings/0 errors/exit0, 新source hash 5A00ACB99846CDD8DFEF8D690B4F200C5367A3C028ADD6C98CED3E55C5BAF0EA, 排除RuntimeSafety. 真实编译纯helper38项既有检查和14项多root检查全部匹配; 原3负例均拒绝. 证据r27-compiled-fault-identity.json/r27-compiled-approved-roots.json, 不称实机.
+- r18生产字节仍未改, 已启动独占headless Shutdown复测native-r18-shutdown-r27, 工具会话52932尚待收割. 未提前宣称pass.
+- r26补静态监督真实wait completed/NEEDS_REWORK并close. ValueProp/ownerCounts面PASS, 唯一已确认P1为post-quit latefault不改exitCode与最终写失败后的实际退出码/预退出报告一致性. 新同批r29仅修runtime test收尾及其文档, 不修生产. 另要求保留全raw fault避免final截断覆盖scenario. 此额外面是控制流风险待中央负例, 不伪称实机复现.
+- r28同批新增两runtime模式控制器正在实现, 只新增G:隔离脚本, 旧r24与5模式不动. 当前2会话, 加r29配对后最多4. 所有新/续轮metadata继续核对DS/xhigh/provider gateway; catalog wb2api/finer Unknown. 未生成Beta, 不动Steam/共享配置/C:/canonical/Workshop.
+## 2026-10-05T12:36:39.4924578+08:00 r27真实Shutdown通过与Terminal未收敛反例
+- 真实Shutdown窗口12:28:57至12:29:21, 已选Wrath局两真实CardModel动作executed/settled且各独立explicitFormsRestart, actualCardHistory前后相等, 无能量/HP/block/power/rawMarker mutation. r24严格最终门passed/exit0, 无窗口/timeout, logsdrained/config unchanged, production仍r18. 证据native-r18-shutdown-r27/b2-shutdown. 不能推广到Terminal/coreguards.
+- Terminal窗口12:32:27至12:33:20, 重复Watcher后仍pending40秒, 未达到Terminal, 两probe未执行, exit1/safetyPassedfalse. 且UI NEndTurnButton.HasPlayableCard链额外Forms不可用fault未与action关联, 保守失败. 证据native-r18-terminal-r27/b1-terminal. 生产Always node设定不等于真正运行; 未证明根因. 下个lifecycle因前场失败还未启动.
+- 已为r30生产消费者窄修写入真实baseline契约. 两WAITING_GATE监督r28/r29暂close释放并发, 其同批身份与请求保留, 等实现完成后原生resume再门禁审; 不自行另用模型. r28脚本/r29test继续并行, r30生产2文件写集分离. 四代理上限不变.
+- 中央wrapper曾错误把PowerShell脚本未设置的陈旧LASTEXITCODE当route mismatch中止launch. 真实agent-route-r28-r29-start.json为AllSpecified=true/4 DS xhigh, 已按实际JSON复核, 非新模型事故; 该中止没有启动游戏. 后续route以JSON非空上下文核验.
+## 2026-10-05T12:46:02.6960769+08:00 closed resume模型切换取证与停止
+- r28/r29同批原监督曾正确DS/xhigh WAITING_GATE. 为释放并发暂close后native resume导致最新04:43:57Z turn_context实际ovoapi:6.1sol/max, 明确不符合用户模型约束. 当发现即关闭两监督, 其该续轮报告完全撤销交付资格. 只读候选审查保留model-route-quarantine-1245-reviews, 未接受PASS, 不改/隐藏元数据. 源码实现r28/r29此前完成与interrupt后的每个context仍DS/xhigh, 无错误模型代码写入.
+- 新发现是closed resume单独行为, 不能把此前不closed的send预检正确扩大为resume保证. 后续禁止恢复closed会话, 只显式spawn指定DS/xhigh; 不改配置/收费route或fallback. 工具catalog仅声明wb2api, 细分Unknown;实际错误模型明确记录. 当前只剩r30正确DS实现/监督两个未关闭会话.
+- 中央r29-all构建工具会话14933仍待收割, 生产r30尚未构建/实机. r18生命周期真实12:38:26至12:38:41passed/exit0, Safety owner exact且3快照稳定, 两旧owner0, configs不变/headless/logsdrained. 此与先前Terminal失败并列, 不能替代消费实机.
+## 2026-10-05T12:56:54.1773190+08:00 r30生产与runtime恢复门禁断点
+- r30实现真实native wait completed, source FormStanceWatcherBridge.cs SHA2253452C50E3688906DE4DDD035B4AEA669E6DD7DFA4AA095B74F52C4440ADA8. 同批未closed监督保持正确DS, 已收到gate. 中央Release1warning/0errors/exit0, 全源hash构建前后一致. 新Forms DLL1598FE564B8D29A3CFE5BB49CF5F9EA295EC36DC7D3CB3E8BA71DCED9B296C86, PCK字节同r18DD8794..., 结构门禁Passedtrue: 无Spire1/Watcher/Smoke引用与生产smoke类型, 10旧ID精确集合, manifest onlyBaseLib. 尚未实机/监督通过.
+- r29-all测试中央构建6warnings/1error, Environment歧义CS0104:251, 不用旧测试DLL冒充. r32机械恢复请求已写等待并发, 仅精确System.Environment.Exit修复, 配全收尾delta的正确DS监督.
+- 新显式r31恢复controller同批实施/监督, 原r28script只候选, 不继承错误模型报告. 主hub另提供4个源码schema疑点供独立核对, 实现者已确认before owner0断言冲突; 3commands不该套unselected, final全raw不是late-only, 新字段array应保形状等面尚待完整核对.
+- 当前未关闭3会话均实际DS/xhigh, no spawn/peer/harness; 未来不resume closed. 并发上限4, 仅独占G:headless客户端. Beta未生成, Steam/共享配置/Workshop/canonical未写.
+
+## 2026-10-05T13:30:49.9398858+08:00 r30/r32实机负例与r33/r34同批计划
+- r30新字节Terminal已13:19:57-13:20:21真实收敛身份变化, 仍failed/exit1, 原因未关联UI CanPlay->ShouldPlay异常; 双probe需区分原始action与额外UI fault, 不吞掉后者. r33生产仅查询/动作边界分离, Safety owner驻留2个稳定prefix, 每target1.
+- r32完整载体6warnings/0errors/源字节不变, 收尾静态监督PASS已native wait. r31最终静态PASS已wait, 其中中途P1文字未覆盖终态, 另以中央真实结果判断. 旧64解析负例正例全匹配.
+- runtime-safety真实13:24:55-13:25:21failed/exit1, before全局owners14/14/1而测试错误要求0/0/1, after为0/0/1; source与parser共同漂移但非生产owner残留. r34基于此真实复现修before采样断言, 补双Playguard真实Harmony/reinit证据与final失败字段.
+- 本批四个会话上限不变, r32未关闭对复用为r34实现/监督, r33新显式DS/xhigh对. 两写集分离, 所有运行/构建仍主会话集中. Beta未生成.
+
+## 2026-10-05T14:15:19.3428504+08:00 r36 runtime-safety controller failure
+- r35 production Forms bytes passed structure and Terminal real smoke. r36 controller runtime-safety real run started and exited without game window, logs drained, shared config unchanged, but controller result failed because it reported Missing evidence property command.
+- Real JSON \native-r35-core-r34-r36\r1-runtime-safety\forms-runtime-safety.json proves all three commands were executed and settled, but each probe was reduced to passed/failure/stateUnchanged/markerPreserved. Source lines 397,411,424 overwrite the wrapper dictionary returned by RuntimeSafetyProbeJson. This is a test carrier evidence-shape bug, not a production behavior claim.
+- Central plan: r37 delete only those three assignments, rebuild the carrier, rerun runtime-safety and runtime-unselected with r35 production bytes. Do not declare core safety complete until wrapper fields, commands, faults, cleanup, and exit status pass.
+## 2026-10-05T15:46:54.5671853+08:00 r40 独立化候选与 Beta 工件落盘
+
+本段接续旧交接中的 r15 历史快照。旧交接仍保留历史身份, 当前 Forms 独立化验收以本段及其绝对路径证据为准。
+
+- 中央 Release 构建使用 G:\omp works\.tmp\forms-independent-20261005\forms-build-r40, dotnet build 编译器结果为 1 warning / 0 errors; 唯一警告为 DemonFormPower.cs:214 的 CS1998. 产物: Forms.dll SHA256 C3E697F6CFFAAD69AF94EF5EA6227E193C161E2F8C3B94B66E48E5FC27FAB7AC, Forms.pck SHA256 DD8794346A6820DB278499DE45A35058F48F0194AA6FFF2DEFC28254C6056A74.
+- 新鲜结构门禁 G:\omp works\.tmp\forms-independent-20261005\forms-independent-r40-gates.json 为 Passed=true: 无 Spire1/Watcher AssemblyRef, manifest 仅 BaseLib, 10 个历史 SPIRE1-* CustomID 精确保留, 无生产测试 carrier 类型, PCK 18 项目录/MD5/本地化源字节通过. r40 PCK 与已验证 r18 PCK 字节相同, 但 DLL 是 r40 新字节, 不复用旧 DLL 证据.
+- r40 当前字节隔离运行全部通过: G:\omp works\.tmp\forms-independent-20261005\native-r40-effects-r40 的 Forms 独立与 Forms+Spire1 两场均 Passed=true; G:\omp works\.tmp\forms-independent-20261005\native-r40-lifecycle-r40, G:\omp works\.tmp\forms-independent-20261005\native-r40-runtime-safety-r40, G:\omp works\.tmp\forms-independent-20261005\native-r40-unselected-r40, G:\omp works\.tmp\forms-independent-20261005\native-r40-shutdown-r40, G:\omp works\.tmp\forms-independent-20261005\native-r40-terminal-r40 均 Passed=true, ExitCode=0, 无窗口, 日志排空, shared config 未变化. 证据根为 G:\omp works\.tmp\forms-independent-20261005\ 下对应目录.
+- r40 交叉启动矩阵 G:\omp works\.tmp\forms-independent-20261005\native-r40-r8-startup-matrix-r40 为 8/8 Passed=true: Forms 独立, Spire1 独立, Forms+Spire1, 缺 Watcher, 缺 BaseLib 以及组合均按契约正常拒绝或初始化. 这是启动证据, 不等于 UI/长战斗/存档/多人验收.
+- Beta 已生成在 G:\omp works\.tmp\forms-independent-20261005\Forms-Beta-20261005-r40.zip, zip SHA256 187BAE55A0B8F7E31E0C9FE5775CDBBA45EA65364AE70E57FCAC0B59E116228B, sidecar 为同目录 .zip.sha256. 包内严格只有 Forms.dll, Forms.pck, Forms.json; 无 Spire1, 测试 carrier, PDB 或 deps. 三个成员与 r40 payload 逐字节一致. 机器可读证据: G:\omp works\.tmp\forms-independent-20261005\Forms-Beta-20261005-r40-evidence.json; 独立工件审查: G:\omp works\.tmp\forms-independent-20261005\agent-reports\beta-review-r40.md.
+- Beta 的运行时前置语义: manifest 只硬依赖 `BaseLib >= 3.4.5`; Watcher 不在 dependencies, 只通过反射桥运行时可选. 缺 Watcher 时 Forms 自己不阻塞其它 mod, 但形态 modifier 不提供.
+- 本段没有写 Steam 安装, shared `mod_configs`, canonical Release 或 Workshop, 没有启动/停止用户游戏. 当前仍未验证可见 UI, 手动入口, 完整长战斗, 跨进程读档, 重连, 多人, 性能, 平衡与真实程序集热替换.
+## 2026-10-05T15:52:09.557684+08:00 当前批只读审查代理路由取证
+
+- 当前批 4 个原生 Codex 子代理的真实 `turn_context` 均为 `global:deepseek-v4.1-flash` / `xhigh`, `model_provider=gateway`, `thread_source=subagent`, `multi_agent_version=v1`, `spawn depth=1`.
+- 4 个 JSONL 中记录的函数调用只有 `exec_command`, `write_stdin` 和 1 次 `js` 工具调用; 未记录 `spawn_agent`, `create_thread`, `fork_thread`, `send_message_to_thread`, `handoff_thread` 或其它子代理/其它 harness 调用.
+- 用户请求中的细路由为 wb2api, 但安全 JSONL 元数据没有暴露 wb2api 字段; 因此本轮精确子路由按规则记为 Unknown, 不从请求文本冒充实际 provider. 证据: G:\omp works\.tmp\forms-independent-20261005\agent-route-r40-current.json.

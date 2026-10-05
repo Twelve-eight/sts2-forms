@@ -162,15 +162,18 @@ internal static partial class FormNativeSmokeRunner
 
     private static async Task RunAndQuitAsync(NGame game, SmokeRequest request)
     {
-        var unobservedFaults = new ConcurrentQueue<string>();
-        void OnUnobservedFault(Exception exception) => unobservedFaults.Enqueue(exception.ToString());
+        var unobservedFaults = new ConcurrentQueue<UnobservedFaultEvidence>();
+        int faultSequence = 0;
+        void OnUnobservedFault(Exception exception) => unobservedFaults.Enqueue(
+            new UnobservedFaultEvidence(exception, exception.ToString(), Interlocked.Increment(ref faultSequence), DateTimeOffset.UtcNow));
         TaskHelper.UnobservedFault += OnUnobservedFault;
 
+        var finalExpectedRejectionRoots = new List<Exception>();
         int exitCode = 1;
         var quitOperations = new List<DetachedOperation>();
         try
         {
-            exitCode = await RunAsync(game, request, unobservedFaults);
+            exitCode = await RunAsync(game, request, unobservedFaults, finalExpectedRejectionRoots);
         }
         catch (Exception exception)
         {
@@ -179,94 +182,118 @@ internal static partial class FormNativeSmokeRunner
         }
         finally
         {
-            TaskHelper.UnobservedFault -= OnUnobservedFault;
-            var finalPayload = new Dictionary<string, object?>
+            try
             {
-                ["status"] = exitCode == 0 ? "pending" : "failed",
-                ["exitCode"] = exitCode,
-                ["quitStatus"] = "pending",
-                ["quitDrainSettled"] = false,
-                ["quitDrainOutcome"] = "not-observed",
-                ["finalEvidencePhase"] = "pre-quit"
-            };
-            if (exitCode != 0)
-            {
-                finalPayload["failure"] = "Business smoke failed with exitCode=" + exitCode;
-            }
-
-            // Persist an honest pending final evidence before requesting SceneTree.Quit.
-            JsonWriteResult preQuitWrite = WriteJsonIfConfigured("final", finalPayload);
-            if (!preQuitWrite.Succeeded)
-            {
-                string failure = "Final JSON evidence write failed: " + preQuitWrite.Failure;
-                finalPayload["status"] = "failed";
-                finalPayload["evidenceWriteFailure"] = failure;
-                finalPayload["failure"] = AppendFailure(finalPayload["failure"]?.ToString(), failure);
-                FormsNativeSmoke.MainFile.Logger.Error(failure);
-                JsonWriteResult retry = WriteJsonIfConfigured("final", finalPayload);
-                if (!retry.Succeeded)
+                var finalPayload = new Dictionary<string, object?>
                 {
-                    FormsNativeSmoke.MainFile.Logger.Error("Final JSON evidence retry failed: " + retry.Failure);
+                    ["status"] = exitCode == 0 ? "pending" : "failed",
+                    ["exitCode"] = exitCode,
+                    ["failure"] = null,
+                    ["quitStatus"] = "pending",
+                    ["quitDrainSettled"] = false,
+                    ["quitDrainOutcome"] = "not-observed",
+                    ["finalEvidencePhase"] = "pre-quit"
+                };
+                if (exitCode != 0)
+                {
+                    finalPayload["failure"] = "Business smoke failed with exitCode=" + exitCode;
                 }
-            }
 
-            string quitStatus = await QuitOnMainThreadAsync(game, exitCode, quitOperations);
-            finalPayload["quitStatus"] = quitStatus;
+                if (!ApplyUnobservedFaultGate(finalPayload, unobservedFaults, 0, "final pre-quit", finalExpectedRejectionRoots))
+                    exitCode = 1;
+                finalPayload["exitCode"] = exitCode;
 
-            bool quitDrainSettled = true;
-            if (quitOperations.Count > 0)
-            {
-                try
+                // Persist an honest pending final evidence before requesting SceneTree.Quit.
+                JsonWriteResult preQuitWrite = WriteJsonIfConfigured("final", finalPayload);
+                if (!preQuitWrite.Succeeded)
                 {
-                    quitDrainSettled = await DrainDetachedOperationsAsync(quitOperations, finalPayload);
-                    if (finalPayload.TryGetValue("detachedOperations", out object? detachedEvidence))
+                    string failure = "Final JSON evidence write failed: " + preQuitWrite.Failure;
+                    finalPayload["status"] = "failed";
+                    finalPayload["evidenceWriteFailure"] = failure;
+                    exitCode = 1;
+                    finalPayload["exitCode"] = exitCode;
+                    finalPayload["failure"] = AppendFailure(finalPayload["failure"]?.ToString(), failure);
+                    FormsNativeSmoke.MainFile.Logger.Error(failure);
+                    JsonWriteResult retry = WriteJsonIfConfigured("final", finalPayload);
+                    if (!retry.Succeeded)
                     {
-                        finalPayload["quitDetachedOperations"] = detachedEvidence;
-                        finalPayload.Remove("detachedOperations");
+                        FormsNativeSmoke.MainFile.Logger.Error("Final JSON evidence retry failed: " + retry.Failure);
                     }
                 }
-                catch (Exception drainException)
-                {
-                    quitDrainSettled = false;
-                    finalPayload["quitDrainFailure"] = drainException.ToString();
-                    FormsNativeSmoke.MainFile.Logger.Error("Final quit detached drain failed: " + drainException);
-                }
-            }
-            finalPayload["quitDrainSettled"] = quitDrainSettled;
-            finalPayload["quitDrainOutcome"] = quitDrainSettled ? "settled" : "not-settled";
-            finalPayload["finalEvidencePhase"] = "post-quit";
-            if (!quitStatus.StartsWith("executed", StringComparison.Ordinal))
-            {
-                finalPayload["failure"] = AppendFailure(
-                    finalPayload["failure"]?.ToString(),
-                    "Final SceneTree.Quit failed: " + quitStatus);
-            }
-            if (!quitDrainSettled)
-            {
-                finalPayload["failure"] = AppendFailure(
-                    finalPayload["failure"]?.ToString(),
-                    "Final quit detached operation did not settle within bounded drain");
-            }
-            finalPayload["status"] = !finalPayload.ContainsKey("evidenceWriteFailure")
-                && exitCode == 0
-                && quitStatus.StartsWith("executed", StringComparison.Ordinal)
-                && quitDrainSettled
-                ? "completed"
-                : "failed";
 
-            JsonWriteResult finalWrite = WriteJsonIfConfigured("final", finalPayload);
-            if (!finalWrite.Succeeded)
-            {
-                string failure = "Final JSON evidence write failed: " + finalWrite.Failure;
-                finalPayload["status"] = "failed";
-                finalPayload["evidenceWriteFailure"] = failure;
-                finalPayload["failure"] = AppendFailure(finalPayload["failure"]?.ToString(), failure);
-                FormsNativeSmoke.MainFile.Logger.Error(failure);
-                JsonWriteResult retry = WriteJsonIfConfigured("final", finalPayload);
-                if (!retry.Succeeded)
+                finalPayload["quitExitCodeRequested"] = exitCode;
+                string quitStatus = await QuitOnMainThreadAsync(game, exitCode, quitOperations);
+                finalPayload["quitStatus"] = quitStatus;
+
+                bool quitDrainSettled = true;
+                if (quitOperations.Count > 0)
                 {
-                    FormsNativeSmoke.MainFile.Logger.Error("Final JSON evidence retry failed: " + retry.Failure);
+                    try
+                    {
+                        quitDrainSettled = await DrainDetachedOperationsAsync(quitOperations, finalPayload);
+                        if (finalPayload.TryGetValue("detachedOperations", out object? detachedEvidence))
+                        {
+                            finalPayload["quitDetachedOperations"] = detachedEvidence;
+                            finalPayload.Remove("detachedOperations");
+                        }
+                    }
+                    catch (Exception drainException)
+                    {
+                        quitDrainSettled = false;
+                        finalPayload["quitDrainFailure"] = drainException.ToString();
+                        FormsNativeSmoke.MainFile.Logger.Error("Final quit detached drain failed: " + drainException);
+                    }
                 }
+                finalPayload["quitDrainSettled"] = quitDrainSettled;
+                finalPayload["quitDrainOutcome"] = quitDrainSettled ? "settled" : "not-settled";
+                finalPayload["finalEvidencePhase"] = "post-quit";
+                if (!quitStatus.StartsWith("executed", StringComparison.Ordinal))
+                {
+                    finalPayload["failure"] = AppendFailure(
+                        finalPayload["failure"]?.ToString(),
+                        "Final SceneTree.Quit failed: " + quitStatus);
+                }
+                if (!quitDrainSettled)
+                {
+                    finalPayload["failure"] = AppendFailure(
+                        finalPayload["failure"]?.ToString(),
+                        "Final quit detached operation did not settle within bounded drain");
+                }
+                bool finalFaultGatePassed = ApplyUnobservedFaultGate(
+                    finalPayload, unobservedFaults, 0, "final post-quit", finalExpectedRejectionRoots);
+                if (!finalFaultGatePassed || !quitDrainSettled || !quitStatus.StartsWith("executed", StringComparison.Ordinal))
+                    exitCode = 1;
+                finalPayload["exitCode"] = exitCode;
+                finalPayload["failureDetectedAfterQuitRequest"] = exitCode != (int)finalPayload["quitExitCodeRequested"]!;
+                finalPayload["status"] = finalFaultGatePassed
+                    && string.IsNullOrEmpty(finalPayload["failure"]?.ToString())
+                    && !finalPayload.ContainsKey("evidenceWriteFailure")
+                    && exitCode == 0
+                    && quitStatus.StartsWith("executed", StringComparison.Ordinal)
+                    && quitDrainSettled
+                    ? "completed"
+                    : "failed";
+
+                JsonWriteResult finalWrite = WriteJsonIfConfigured("final", finalPayload);
+                if (!finalWrite.Succeeded)
+                {
+                    string failure = "Final JSON evidence write failed: " + finalWrite.Failure;
+                    finalPayload["status"] = "failed";
+                    finalPayload["evidenceWriteFailure"] = failure;
+                    exitCode = 1;
+                    finalPayload["exitCode"] = exitCode;
+                    finalPayload["failure"] = AppendFailure(finalPayload["failure"]?.ToString(), failure);
+                    FormsNativeSmoke.MainFile.Logger.Error(failure);
+                    JsonWriteResult retry = WriteJsonIfConfigured("final", finalPayload);
+                    if (!retry.Succeeded)
+                    {
+                        FormsNativeSmoke.MainFile.Logger.Error("Final JSON evidence retry failed: " + retry.Failure);
+                    }
+                }
+            }
+            finally
+            {
+                TaskHelper.UnobservedFault -= OnUnobservedFault;
             }
         }
     }
@@ -274,7 +301,8 @@ internal static partial class FormNativeSmokeRunner
     private static async Task<int> RunAsync(
         NGame game,
         SmokeRequest request,
-        ConcurrentQueue<string> unobservedFaults)
+        ConcurrentQueue<UnobservedFaultEvidence> unobservedFaults,
+        List<Exception> finalExpectedRejectionRoots)
     {
         if (request.Scenarios.Length == 0 || request.Scenarios.Any(s => s.StartsWith("invalid:", StringComparison.Ordinal)))
         {
@@ -406,7 +434,8 @@ internal static partial class FormNativeSmokeRunner
                             character,
                             acts,
                             encounter,
-                            unobservedFaults),
+                            unobservedFaults,
+                            finalExpectedRejectionRoots),
                     _ => await RunScenarioAsync(
                         game,
                         scenario,
@@ -475,7 +504,7 @@ internal static partial class FormNativeSmokeRunner
         CharacterModel character,
         IReadOnlyList<ActModel> acts,
         EncounterModel encounter,
-        ConcurrentQueue<string> unobservedFaults)
+        ConcurrentQueue<UnobservedFaultEvidence> unobservedFaults)
     {
         var result = new Dictionary<string, object?>
         {
@@ -912,7 +941,8 @@ internal static partial class FormNativeSmokeRunner
                 }
             }
             result["formGateFailureLatched"] = formFailureLatched;
-            result["unobservedFaults"] = unobservedFaults.ToArray();
+            result["unobservedFaults"] = unobservedFaults.Select(f => f.Text).ToArray();
+            result["unobservedFaultEvidence"] = unobservedFaults.Select(f => f.ToJson()).ToArray();
             result["completedUtc"] = DateTimeOffset.UtcNow.ToString("O");
             if (cleanupAllowed && runManager != null)
             {
@@ -1224,7 +1254,7 @@ internal static partial class FormNativeSmokeRunner
     private static Dictionary<string, object?> FailedScenario(
         string scenario,
         string reason,
-        ConcurrentQueue<string> unobservedFaults)
+        ConcurrentQueue<UnobservedFaultEvidence> unobservedFaults)
     {
         return new Dictionary<string, object?>
         {
@@ -1232,27 +1262,48 @@ internal static partial class FormNativeSmokeRunner
             ["status"] = "failed",
             ["failure"] = reason,
             ["formBridgeAvailable"] = FormStanceWatcherBridge.IsAvailable,
-            ["unobservedFaults"] = unobservedFaults.ToArray(),
+            ["unobservedFaults"] = unobservedFaults.Select(f => f.Text).ToArray(),
+            ["unobservedFaultEvidence"] = unobservedFaults.Select(f => f.ToJson()).ToArray(),
             ["completedUtc"] = DateTimeOffset.UtcNow.ToString("O")
         };
     }
 
+    /// <summary>
+    /// Fail-closed gate for TaskHelper.UnobservedFault. Expected rejections are split out ONLY when
+    /// the caller has already associated a raw fault Exception object with the real action fault
+    /// root/wrapper by reference identity (see the binding-loss runner). Everything else stays
+    /// unexpected and fails the scenario. Never matches on text.
+    /// </summary>
     private static bool ApplyUnobservedFaultGate(
         Dictionary<string, object?> result,
-        ConcurrentQueue<string> unobservedFaults,
+        ConcurrentQueue<UnobservedFaultEvidence> unobservedFaults,
         int faultsAtStart,
-        string scope)
+        string scope,
+        IReadOnlyCollection<Exception>? expectedRejections = null)
     {
-        string[] faults = unobservedFaults.Skip(faultsAtStart).ToArray();
-        result["unobservedFaults"] = faults;
-        if (faults.Length == 0)
+        UnobservedFaultEvidence[] faults = unobservedFaults.Skip(faultsAtStart).ToArray();
+        var expected = new List<UnobservedFaultEvidence>();
+        var unexpected = new List<UnobservedFaultEvidence>();
+        Exception[] approvedRoots = expectedRejections?
+            .Where(BindingLossFaultMentionsFormsRestart).ToArray() ?? Array.Empty<Exception>();
+        foreach (UnobservedFaultEvidence fault in faults)
+        {
+            bool isExpected = FaultMatchesApprovedExceptionIdentities(fault.Exception, approvedRoots);
+            (isExpected ? expected : unexpected).Add(fault);
+        }
+
+        result["unobservedFaults"] = faults.Select(f => f.Text).ToArray();
+        result["unobservedFaultEvidence"] = faults.Select(f => f.ToJson()).ToArray();
+        result["expectedRejections"] = expected.Select(f => f.ToJson()).ToArray();
+        result["unexpectedUnobservedFaults"] = unexpected.Select(f => f.Text).ToArray();
+        if (unexpected.Count == 0)
         {
             result["unobservedFaultGatePassed"] = true;
             return true;
         }
 
-        string failure = scope + " observed TaskHelper.UnobservedFault after the action gate: "
-            + string.Join(" | ", faults);
+        string failure = scope + " observed unexpected TaskHelper.UnobservedFault after the action gate: "
+            + string.Join(" | ", unexpected.Select(f => f.Text));
         result["unobservedFaultGatePassed"] = false;
         result["unobservedFaultFailure"] = failure;
         result["status"] = "failed";
@@ -1263,6 +1314,63 @@ internal static partial class FormNativeSmokeRunner
         }
         result["failure"] = AppendFailure(result["failure"]?.ToString(), failure);
         return false;
+    }
+
+    /// <summary>
+    /// Every observed fault leaf must be contained in one approved action-root leaf set.
+    /// Approved roots are never combined; partial identity matches from different roots do not approve.
+    /// Aggregates and single-inner wrappers do not approve siblings by partial identity matches.
+    /// Empty aggregates and cyclic exception branches fail closed; text is never identity.
+    /// </summary>
+    private static bool FaultMatchesExceptionIdentity(Exception observed, Exception actionRoot)
+        => FaultMatchesApprovedExceptionIdentities(observed, new[] { actionRoot });
+
+    private static bool FaultMatchesApprovedExceptionIdentities(
+        Exception observed, IReadOnlyCollection<Exception> actionRoots)
+    {
+        var observedLeaves = new List<Exception>();
+        if (actionRoots.Count == 0
+            || !CollectLeaves(observed, observedLeaves, new HashSet<Exception>(ReferenceEqualityComparer.Instance))
+            || observedLeaves.Count == 0)
+        {
+            return false;
+        }
+
+        var approvedLeafSets = new List<HashSet<Exception>>();
+        foreach (Exception root in actionRoots)
+        {
+            var rootLeaves = new List<Exception>();
+            if (!CollectLeaves(root, rootLeaves, new HashSet<Exception>(ReferenceEqualityComparer.Instance))
+                || rootLeaves.Count == 0)
+            {
+                return false;
+            }
+            approvedLeafSets.Add(new HashSet<Exception>(rootLeaves, ReferenceEqualityComparer.Instance));
+        }
+
+        return approvedLeafSets.Any(approvedLeaves => observedLeaves.All(approvedLeaves.Contains));
+
+        static bool CollectLeaves(Exception exception, List<Exception> leaves, HashSet<Exception> path)
+        {
+            if (!path.Add(exception))
+                return false;
+            try
+            {
+                if (exception is AggregateException aggregate)
+                {
+                    return aggregate.InnerExceptions.Count > 0
+                        && aggregate.InnerExceptions.All(inner => CollectLeaves(inner, leaves, path));
+                }
+                if (exception.InnerException != null)
+                    return CollectLeaves(exception.InnerException, leaves, path);
+                leaves.Add(exception);
+                return true;
+            }
+            finally
+            {
+                path.Remove(exception);
+            }
+        }
     }
 
     private static CharacterModel FindWatcherCharacter()
@@ -1442,7 +1550,7 @@ internal static partial class FormNativeSmokeRunner
     private static async Task<Dictionary<string, object?>> RunDivinityTurnBoundaryAsync(
         RunManager runManager,
         Player player,
-        ConcurrentQueue<string> unobservedFaults,
+        ConcurrentQueue<UnobservedFaultEvidence> unobservedFaults,
         int faultsAtStart,
         List<DetachedOperation> terminalOperations)
     {
@@ -1587,7 +1695,7 @@ internal static partial class FormNativeSmokeRunner
         RunManager runManager,
         Player player,
         Creature target,
-        ConcurrentQueue<string> unobservedFaults,
+        ConcurrentQueue<UnobservedFaultEvidence> unobservedFaults,
         int faultsAtStart,
         List<DetachedOperation> terminalOperations)
     {
@@ -1680,6 +1788,26 @@ internal static partial class FormNativeSmokeRunner
         }
     }
 
+    /// <summary>
+    /// Typed TaskHelper.UnobservedFault evidence. The raw Exception object is retained so expected
+    /// rejections can be associated by REFERENCE identity with the real action's fault root/wrapper,
+    /// never by matching strings. ToString() is kept only for human-readable evidence.
+    /// </summary>
+    private sealed record UnobservedFaultEvidence(
+        Exception Exception,
+        string Text,
+        int Sequence,
+        DateTimeOffset ObservedUtc)
+    {
+        internal Dictionary<string, object?> ToJson() => new()
+        {
+            ["sequence"] = Sequence,
+            ["observedUtc"] = ObservedUtc.ToString("O"),
+            ["exceptionType"] = Exception.GetType().FullName,
+            ["exception"] = Text
+        };
+    }
+
     private sealed record TurnBoundaryEvidence(
         int TurnNumberBefore,
         int TurnNumberAfter,
@@ -1756,6 +1884,7 @@ internal static partial class FormNativeSmokeRunner
             ["combatInProgress"] = CombatManager.Instance.IsInProgress,
             ["playerDead"] = player.Creature.IsDead,
             ["ownerPowerAmounts"] = DescribeCreature(player.Creature).PowerAmounts,
+            ["player"] = DescribeCreature(player.Creature),
             ["target"] = target == null ? null : DescribeCreature(target),
             ["enemies"] = enemies.Select(DescribeCreature).ToArray(),
             ["watcherStrikeHistory"] = DescribeCardPlayHistory(player, "WATCHER_STRIKE_P")
@@ -1956,6 +2085,64 @@ internal static partial class FormNativeSmokeRunner
         return total;
     }
 
+    /// <summary>
+    /// True when the player's energy changed in EITHER direction. A fail-closed guard that throws
+    /// after SpendResources() would still have paid energy, so an increase-only check would miss
+    /// the real mutation. Unknown energy on either side is treated as mutated (fail closed).
+    /// </summary>
+    private static bool EnergyChanged(Dictionary<string, object?> before, Dictionary<string, object?> after)
+    {
+        int beforeEnergy = ReadEnergy(before);
+        int afterEnergy = ReadEnergy(after);
+        if (beforeEnergy == int.MinValue || afterEnergy == int.MinValue)
+            return true;
+        return beforeEnergy != afterEnergy;
+    }
+
+    /// <summary>
+    /// True when any owner Power amount or type set changed between the two snapshots. This covers
+    /// native stance markers (Wrath/Calm/Divinity) and Forms carrier/effect powers so a guard that
+    /// removes or resizes a power cannot hide behind "no damage".
+    /// </summary>
+    /// <summary>
+    /// True when the player creature's HP or Block changed in either direction. A fail-closed guard
+    /// that throws mid-effect can still have applied HP loss or Block gain; either is a real
+    /// mutation. Unknown player evidence is treated as mutated (fail closed).
+    /// </summary>
+    private static bool PlayerHpOrBlockChanged(Dictionary<string, object?> before, Dictionary<string, object?> after)
+    {
+        if (!before.TryGetValue("player", out object? beforeValue)
+            || beforeValue is not CreatureEvidence beforePlayer
+            || !after.TryGetValue("player", out object? afterValue)
+            || afterValue is not CreatureEvidence afterPlayer)
+        {
+            return true;
+        }
+        return beforePlayer.CurrentHp != afterPlayer.CurrentHp
+            || beforePlayer.MaxHp != afterPlayer.MaxHp
+            || beforePlayer.Block != afterPlayer.Block
+            || beforePlayer.IsDead != afterPlayer.IsDead;
+    }
+
+    private static bool OwnerPowersChanged(Dictionary<string, object?> before, Dictionary<string, object?> after)
+    {
+        if (!before.TryGetValue("ownerPowerAmounts", out object? beforeValue)
+            || beforeValue is not Dictionary<string, int> beforeAmounts
+            || !after.TryGetValue("ownerPowerAmounts", out object? afterValue)
+            || afterValue is not Dictionary<string, int> afterAmounts)
+        {
+            return true;
+        }
+        if (beforeAmounts.Count != afterAmounts.Count)
+            return true;
+        foreach (KeyValuePair<string, int> pair in beforeAmounts)
+        {
+            if (!afterAmounts.TryGetValue(pair.Key, out int afterAmount) || afterAmount != pair.Value)
+                return true;
+        }
+        return false;
+    }
+
     private static int TargetDamageTaken(
         Dictionary<string, object?> before,
         Dictionary<string, object?> after)
@@ -1977,7 +2164,7 @@ internal static partial class FormNativeSmokeRunner
         CharacterModel character,
         IReadOnlyList<ActModel> acts,
         EncounterModel encounter,
-        ConcurrentQueue<string> unobservedFaults)
+        ConcurrentQueue<UnobservedFaultEvidence> unobservedFaults)
     {
         var result = new Dictionary<string, object?>
         {
@@ -2278,7 +2465,8 @@ internal static partial class FormNativeSmokeRunner
             }
 
             result["formGateFailureLatched"] = false;
-            result["unobservedFaults"] = unobservedFaults.ToArray();
+            result["unobservedFaults"] = unobservedFaults.Select(f => f.Text).ToArray();
+            result["unobservedFaultEvidence"] = unobservedFaults.Select(f => f.ToJson()).ToArray();
             result["completedUtc"] = DateTimeOffset.UtcNow.ToString("O");
             if (cleanupAllowed && runManager != null)
             {
@@ -2524,7 +2712,7 @@ internal static partial class FormNativeSmokeRunner
         RunManager runManager,
         Player player,
         Creature target,
-        ConcurrentQueue<string> unobservedFaults,
+        ConcurrentQueue<UnobservedFaultEvidence> unobservedFaults,
         int faultsAtStart,
         List<DetachedOperation> terminalOperations)
     {
@@ -2678,7 +2866,7 @@ internal static partial class FormNativeSmokeRunner
         string scenario,
         RunManager runManager,
         Player player,
-        ConcurrentQueue<string> unobservedFaults,
+        ConcurrentQueue<UnobservedFaultEvidence> unobservedFaults,
         List<DetachedOperation> detachedOperations)
     {
         var result = new Dictionary<string, object?>
@@ -2874,7 +3062,8 @@ internal static partial class FormNativeSmokeRunner
         result["passed"] = effectPassed;
         result["status"] = effectPassed ? "passed" : "failed";
         result["failure"] = failure;
-        result["unobservedFaultsSinceEffectStart"] = unobservedFaults.Skip(faultsAtStart).ToArray();
+        result["unobservedFaultsSinceEffectStart"] = unobservedFaults.Skip(faultsAtStart).Select(f => f.Text).ToArray();
+        result["unobservedFaultEvidenceSinceEffectStart"] = unobservedFaults.Skip(faultsAtStart).Select(f => f.ToJson()).ToArray();
         ApplyUnobservedFaultGate(result, unobservedFaults, faultsAtStart, "effect");
         return result;
     }
@@ -2885,7 +3074,7 @@ internal static partial class FormNativeSmokeRunner
         Creature? target,
         string label,
         string cardEntry,
-        ConcurrentQueue<string> unobservedFaults,
+        ConcurrentQueue<UnobservedFaultEvidence> unobservedFaults,
         int faultsAtStart,
         List<DetachedOperation> detachedOperations)
     {

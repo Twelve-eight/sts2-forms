@@ -29,7 +29,7 @@ Forms 是独立 mod,不是 Spire1 的插件,也不以 Spire1 为编译期依赖.
 - 当前设计与契约:`G:\omp works\Sts\sts2-forms\DEVELOP.md`.
 - 上游契约:`G:\omp works\Sts\sts2-spire1\docs\DEVELOP-forms-independent-20261005.md`.
 - 两个 test-only 工程:`G:\omp works\Sts\sts2-forms\tests\FormsNativeSmoke`,`G:\omp works\Sts\sts2-forms\tests\FormsSaveGuardSmoke`;它们不进入玩家包.
-- 中央证据路径:`G:\omp works\.tmp\forms-independent-20261005\forms-build-r5.log`,`forms-build-r5-status.json`,`forms-independent-r5-gates.json`,`forms-pck-r4.json`,`native-forms-r4-startup\matrix-summary.json`,`native-smoke-build-r6.log`,`smoke-controller-evidence-selfcheck.json`.
+- 当前 r40 中央证据路径:`G:\omp works\.tmp\forms-independent-20261005\forms-build-r40.log`,`forms-build-r40-status.json`,`forms-independent-r40-gates.json`,`native-r40-effects-r40\matrix-summary.json`,`native-r40-lifecycle-r40\matrix-summary.json`,`native-r40-runtime-safety-r40\matrix-summary.json`,`native-r40-unselected-r40\matrix-summary.json`,`native-r40-shutdown-r40\matrix-summary.json`,`native-r40-terminal-r40\matrix-summary.json`,`native-r40-r8-startup-matrix-r40\matrix-summary.json`,`Forms-Beta-20261005-r40-evidence.json`.
 
 ## 未验证边界
 

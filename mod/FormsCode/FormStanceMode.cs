@@ -51,26 +51,48 @@ public static class FormStanceMode
     /// </summary>
     public static void ThrowIfSelectedFormsCombatUnavailable(ICombatState? combatState)
     {
+        if (IsSelectedFormsCombatUnavailable(combatState))
+            throw Unavailable();
+    }
+
+    /// <summary>
+    /// Non-throwing live predicate for read-only playability queries. Returns true only for a
+    /// selected Forms run in the current live combat whose bridge is unavailable. Non-Forms,
+    /// non-current/ended/teardown and bound states return false, so queries disable the card
+    /// without throwing into UI refresh paths.
+    /// </summary>
+    public static bool IsSelectedFormsCombatUnavailable(ICombatState? combatState)
+    {
         if (combatState == null)
-            return;
+            return false;
         Player? owner = combatState.Players.FirstOrDefault();
         if (owner == null)
-            return;
+            return false;
         if (!IsSelected(owner)
             && combatState.RunState.Modifiers.Any(modifier => modifier is FormStanceModifier) != true)
         {
-            return;
+            return false;
         }
         CombatManager manager = CombatManager.Instance;
         if (!manager.IsInProgress || manager.IsEnding || manager.IsOverOrEnding)
-            return;
+            return false;
         if (manager.CurrentCombatId is not CombatId current
             || !manager.IsCurrentLiveCombat(current)
             || !ReferenceEquals(combatState, manager.DebugOnlyGetState()))
         {
-            return;
+            return false;
         }
-        if (!FormStanceWatcherBridge.IsAvailable)
+        return !FormStanceWatcherBridge.IsAvailable;
+    }
+
+    /// <summary>
+    /// Throwing action gate for a real PlayCardAction.ExecuteAction entry. It reuses the exact
+    /// live predicate and throws the same explicit restart exception; it must never be used by a
+    /// read-only query.
+    /// </summary>
+    public static void ThrowIfSelectedFormsActionUnavailable(ICombatState? combatState)
+    {
+        if (IsSelectedFormsCombatUnavailable(combatState))
             throw Unavailable();
     }
 

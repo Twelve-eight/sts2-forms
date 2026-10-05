@@ -43,6 +43,12 @@ internal static class LifecycleSmokeRunner
     private const string SwitchArgument = "--forms-lifecycle-smoke";
     private const string BridgeOwner = "Forms.FormStanceMode.Watcher";
     private const string FormsOwner = "Forms";
+    private const string SafetyOwner = "Forms.FormStanceSafety";
+    private const string RemoveTargetIdentity =
+        "MegaCrit.Sts2.Core.Commands.PowerCmd.Remove(MegaCrit.Sts2.Core.Models.PowerModel power)";
+    private const string PlayTargetIdentity =
+        "MegaCrit.Sts2.Core.GameActions.PlayCardAction.ExecuteAction()";
+    private const string SafetyPrefixType = "Forms.FormsCode.FormStanceSafetyGuard";
     private const int BridgeTimeoutSeconds = 120;
     private const int TerminalTimeoutSeconds = 30;
 
@@ -147,7 +153,28 @@ internal static class LifecycleSmokeRunner
                 : "unknown";
         }
 
-        // 4. Shutdown twice; neither Forms owner may keep patches.
+        // 3b. Engine guard owner proof: exactly two prefixes under Forms.FormStanceSafety whose
+        // real Harmony targets are PowerCmd.Remove(PowerModel) and PlayCardAction.ExecuteAction().
+        // This is read from Harmony metadata (owner + patched method + patch type), NOT by
+        // direct-calling the prefix.
+        Dictionary<string, object?> safetyBefore = SafetyGuardEvidence();
+        payload["safetyGuardBefore"] = safetyBefore;
+        bool safetyBeforeOk = SafetyGuardProof(safetyBefore);
+
+        // Re-run the production initializer (idempotent) and prove the safety guard identity and
+        // count do not change: both guard prefixes must stay installed exactly once.
+        await InvokeOnMainThreadAsync(() =>
+        {
+            Forms.FormsCode.MainFile.Initialize();
+            return true;
+        });
+        Dictionary<string, object?> safetyAfterReinit = SafetyGuardEvidence();
+        payload["safetyGuardAfterReinit"] = safetyAfterReinit;
+        bool safetyStable = SafetyGuardProof(safetyAfterReinit)
+            && SafetyGuardSameIdentity(safetyBefore, safetyAfterReinit);
+
+        // 4. Shutdown twice; the two original owners must clear, but the safety guard is an
+        // intentional process-lifetime resident and must survive with exactly two prefixes.
         await InvokeOnMainThreadAsync(() =>
         {
             // Production Forms teardown, twice, then the bridge owner directly, twice.
@@ -163,7 +190,14 @@ internal static class LifecycleSmokeRunner
         payload["noResidualFormsOwnerPatches"] = noResidual;
         payload["shutdownIdempotent"] = true;
 
+        Dictionary<string, object?> safetyAfterShutdown = SafetyGuardEvidence();
+        payload["safetyGuardAfterShutdown"] = safetyAfterShutdown;
+        bool safetyResidentAfterShutdown = SafetyGuardProof(safetyAfterShutdown)
+            && SafetyGuardSameIdentity(safetyBefore, safetyAfterShutdown);
+        payload["safetyGuardSurvivesShutdown"] = safetyResidentAfterShutdown;
+
         bool ok = noStacking && noResidual
+            && safetyBeforeOk && safetyStable && safetyResidentAfterShutdown
             && payload.TryGetValue("bridgeFailedClosedAfterDuplicate", out object? closed) && closed is true;
         if (!ok)
         {
@@ -243,7 +277,8 @@ internal static class LifecycleSmokeRunner
         var counts = new Dictionary<string, int>(StringComparer.Ordinal)
         {
             [BridgeOwner] = 0,
-            [FormsOwner] = 0
+            [FormsOwner] = 0,
+            [SafetyOwner] = 0
         };
         try
         {
@@ -272,6 +307,167 @@ internal static class LifecycleSmokeRunner
 
     private static bool SameCounts(Dictionary<string, int> a, Dictionary<string, int> b)
         => a.Count == b.Count && a.All(pair => b.TryGetValue(pair.Key, out int value) && value == pair.Value);
+
+    // ---------------------------------------------------------------- safety guard owner proof
+
+    /// <summary>
+    /// Reads the real Harmony metadata for the process-lifetime safety guard: the patched target
+    /// methods (must be PowerCmd.Remove(PowerModel) and PlayCardAction.ExecuteAction()), the owner
+    /// (Forms.FormStanceSafety), the number of prefixes, and the prefix patch types / declaring
+    /// methods. Uses reflection over HarmonyLib.Patch so it does not depend on a specific Harmony
+    /// field name layout.
+    /// </summary>
+    private static Dictionary<string, object?> SafetyGuardEvidence()
+    {
+        var evidence = new Dictionary<string, object?>
+        {
+            ["owner"] = SafetyOwner,
+            ["prefixCount"] = 0,
+            ["targets"] = Array.Empty<string>(),
+            ["prefixPatchTypes"] = Array.Empty<string>(),
+            ["prefixDeclaringMethods"] = Array.Empty<string>(),
+            ["removeMethodFound"] = false,
+            ["removeMethodIdentity"] = null,
+            ["removeMethodCanonicalIdentity"] = null,
+            ["removePatchedBySafetyOwner"] = false
+        };
+        try
+        {
+            MethodBase? removeMethod = FindPowerCmdRemoveMethod();
+            evidence["removeMethodFound"] = removeMethod != null;
+            evidence["removeMethodIdentity"] = removeMethod?.ToString();
+            evidence["removeMethodCanonicalIdentity"] = removeMethod == null ? null : MethodIdentity(removeMethod);
+            var targets = new List<string>();
+            var patchTypes = new List<string>();
+            var declaring = new List<string>();
+            int prefixCount = 0;
+            foreach (MethodBase method in Harmony.GetAllPatchedMethods())
+            {
+                var info = Harmony.GetPatchInfo(method);
+                if (info == null)
+                    continue;
+                foreach (object patch in info.Prefixes)
+                {
+                    string? owner = ReadPatchMember(patch, "owner") as string;
+                    if (!string.Equals(owner, SafetyOwner, StringComparison.Ordinal))
+                        continue;
+                    prefixCount++;
+                    targets.Add(MethodIdentity(method));
+                    object? patchMethod = ReadPatchMember(patch, "PatchMethod");
+                    if (patchMethod is MethodBase patchMethodBase)
+                    {
+                        patchTypes.Add(patchMethodBase.DeclaringType?.FullName ?? "unknown");
+                        declaring.Add(patchMethodBase.Name);
+                    }
+                    else
+                    {
+                        patchTypes.Add("unknown");
+                        declaring.Add("unknown");
+                    }
+                    if (removeMethod != null && ReferenceEquals(method, removeMethod))
+                        evidence["removePatchedBySafetyOwner"] = true;
+                }
+            }
+            evidence["prefixCount"] = prefixCount;
+            evidence["targets"] = targets.ToArray();
+            evidence["prefixPatchTypes"] = patchTypes.ToArray();
+            evidence["prefixDeclaringMethods"] = declaring.ToArray();
+        }
+        catch (Exception exception)
+        {
+            evidence["failure"] = exception.ToString();
+        }
+        return evidence;
+    }
+
+    private static string MethodIdentity(MethodBase method)
+    {
+        string parameters = string.Join(",", method.GetParameters()
+            .Select(p => (p.ParameterType.FullName ?? p.ParameterType.Name) + " " + p.Name));
+        return (method.DeclaringType?.FullName ?? "unknown") + "." + method.Name + "(" + parameters + ")";
+    }
+
+    private static object? ReadPatchMember(object patch, string name)
+    {
+        Type type = patch.GetType();
+        System.Reflection.PropertyInfo? property = type.GetProperty(name);
+        if (property != null)
+            return property.GetValue(patch);
+        System.Reflection.FieldInfo? field = type.GetField(name);
+        return field?.GetValue(patch);
+    }
+
+    private static MethodBase? FindPowerCmdRemoveMethod()
+    {
+        try
+        {
+            Type? powerCmd = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(assembly => assembly.GetType("MegaCrit.Sts2.Core.Commands.PowerCmd"))
+                .FirstOrDefault(type => type != null);
+            if (powerCmd == null)
+                return null;
+            return powerCmd.GetMethods(BindingFlags.Public | BindingFlags.Static)
+                .FirstOrDefault(method =>
+                    string.Equals(method.Name, "Remove", StringComparison.Ordinal)
+                    && method.GetParameters().Length == 1
+                    && method.GetParameters()[0].ParameterType.Name == "PowerModel");
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool SafetyGuardProof(Dictionary<string, object?> evidence)
+    {
+        bool removeFound = evidence["removeMethodFound"] is true;
+        bool removePatched = evidence["removePatchedBySafetyOwner"] is true;
+        int prefixCount = evidence["prefixCount"] is int count ? count : -1;
+        string removeCanonical = evidence["removeMethodCanonicalIdentity"]?.ToString() ?? "";
+        string[] targets = evidence["targets"] as string[] ?? Array.Empty<string>();
+        string[] patchTypes = evidence["prefixPatchTypes"] as string[] ?? Array.Empty<string>();
+        string[] declaring = evidence["prefixDeclaringMethods"] as string[] ?? Array.Empty<string>();
+        // The process-lifetime safety owner must have exactly the two production prefixes:
+        // PowerCmd.Remove(PowerModel) -> RemovePrefix and PlayCardAction.ExecuteAction() -> PlayPrefix.
+        bool exactTargets = SameSet(targets, new[] { RemoveTargetIdentity, PlayTargetIdentity })
+            && string.Equals(removeCanonical, RemoveTargetIdentity, StringComparison.Ordinal);
+        bool exactPatchTypes = patchTypes.Length == 2
+            && patchTypes.All(type => string.Equals(type, SafetyPrefixType, StringComparison.Ordinal));
+        bool exactDeclaring = SameSet(declaring, new[] { "RemovePrefix", "PlayPrefix" });
+        return removeFound && removePatched && prefixCount == 2
+            && exactTargets && exactPatchTypes && exactDeclaring;
+    }
+
+    private static bool SafetyGuardSameIdentity(Dictionary<string, object?> before, Dictionary<string, object?> after)
+    {
+        int beforeCount = before["prefixCount"] is int a ? a : -1;
+        int afterCount = after["prefixCount"] is int b ? b : -1;
+        string[] beforeTargets = (before["targets"] as string[]) ?? Array.Empty<string>();
+        string[] afterTargets = (after["targets"] as string[]) ?? Array.Empty<string>();
+        string[] beforeDeclaring = (before["prefixDeclaringMethods"] as string[]) ?? Array.Empty<string>();
+        string[] afterDeclaring = (after["prefixDeclaringMethods"] as string[]) ?? Array.Empty<string>();
+        string[] beforePatchTypes = (before["prefixPatchTypes"] as string[]) ?? Array.Empty<string>();
+        string[] afterPatchTypes = (after["prefixPatchTypes"] as string[]) ?? Array.Empty<string>();
+        string beforeRemove = before["removeMethodIdentity"]?.ToString() ?? "";
+        string afterRemove = after["removeMethodIdentity"]?.ToString() ?? "";
+        string beforeCanonical = before["removeMethodCanonicalIdentity"]?.ToString() ?? "";
+        string afterCanonical = after["removeMethodCanonicalIdentity"]?.ToString() ?? "";
+        // Harmony metadata ordering is not stable, but the two target/type/method sets and the
+        // Remove method identity must not change.
+        return beforeCount == afterCount
+            && beforeCount == 2
+            && SameSet(beforeTargets, afterTargets)
+            && SameSet(beforeDeclaring, afterDeclaring)
+            && SameSet(beforePatchTypes, afterPatchTypes)
+            && string.Equals(beforeRemove, afterRemove, StringComparison.Ordinal)
+            && string.Equals(beforeCanonical, afterCanonical, StringComparison.Ordinal)
+            && !string.IsNullOrWhiteSpace(beforeRemove)
+            && !string.IsNullOrWhiteSpace(beforeCanonical);
+    }
+
+    private static bool SameSet(string[] left, string[] right)
+        => left.OrderBy(item => item, StringComparer.Ordinal)
+            .SequenceEqual(right.OrderBy(item => item, StringComparer.Ordinal));
 
     // ---------------------------------------------------------------- main-thread + timeout
 

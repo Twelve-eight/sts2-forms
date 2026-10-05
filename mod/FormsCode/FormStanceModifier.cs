@@ -39,11 +39,13 @@ public sealed class FormStanceModifier : CustomModifierModel
         return Task.CompletedTask;
     }
 
-    // Pre-payment entry: CardModel.CanPlay dispatches Hook.ShouldPlay before SpendResources.
+    // Read-only playability query: CardModel.CanPlay dispatches Hook.ShouldPlay before SpendResources.
+    // A selected live Forms run whose bridge is unavailable must report "not playable" without
+    // throwing into UI refresh paths. Real action rejection is installed separately on
+    // PlayCardAction.ExecuteAction by FormStanceSafetyGuard.
     public override bool ShouldPlay(CardModel card, AutoPlayType autoPlayType)
     {
-        FormStanceMode.ThrowIfSelectedFormsCombatUnavailable(card.CombatState);
-        return true;
+        return !FormStanceMode.IsSelectedFormsCombatUnavailable(card.CombatState);
     }
 
     // Before HP/Block land: CreatureCmd.Damage dispatches this before DamageBlockInternal/LoseHp.

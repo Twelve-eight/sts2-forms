@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Godot;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Entities.Actions;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
@@ -70,7 +71,37 @@ internal static partial class FormNativeSmokeRunner
         Dictionary<string, object?> Action,
         PlayCardAction? ActionInstance,
         bool Passed,
-        string? Failure);
+        string? Failure,
+        int FaultsAtStart,
+        Exception? ActionFaultRoot,
+        UnobservedFaultEvidence[] FaultsObservedDuringAction,
+        bool ActionExecutedAndSettled,
+        BindingLossCardHistoryEvidence? ActualCardHistory);
+
+    private sealed record BindingLossCardReferenceCounts(int StartedCount, int FinishedCount);
+
+    private sealed record BindingLossCardHistoryEvidence(
+        string Card,
+        string CardTypeFullName,
+        string CardInstanceIdentity,
+        bool ObservedByCardReference,
+        int BeforeStartedCount,
+        int AfterStartedCount,
+        int BeforeFinishedCount,
+        int AfterFinishedCount)
+    {
+        internal Dictionary<string, object?> ToJson() => new()
+        {
+            ["card"] = Card,
+            ["cardTypeFullName"] = CardTypeFullName,
+            ["cardInstanceIdentity"] = CardInstanceIdentity,
+            ["observedByCardReference"] = ObservedByCardReference,
+            ["beforeStartedCount"] = BeforeStartedCount,
+            ["afterStartedCount"] = AfterStartedCount,
+            ["beforeFinishedCount"] = BeforeFinishedCount,
+            ["afterFinishedCount"] = AfterFinishedCount
+        };
+    }
 
     // Raw native stance evidence derived only from owner Power instance FullName marker keys.
     // It never touches FormStanceWatcherBridge, its MethodInfo, Assembly, or delegates.
@@ -104,7 +135,8 @@ internal static partial class FormNativeSmokeRunner
         CharacterModel character,
         IReadOnlyList<ActModel> acts,
         EncounterModel encounter,
-        ConcurrentQueue<string> unobservedFaults)
+        ConcurrentQueue<UnobservedFaultEvidence> unobservedFaults,
+        List<Exception> finalExpectedRejectionRoots)
     {
         var result = new Dictionary<string, object?>
         {
@@ -129,6 +161,13 @@ internal static partial class FormNativeSmokeRunner
         PlayCardAction? action = null;
         Dictionary<string, object?>? actionResult = null;
         var operations = new List<DetachedOperation>();
+        var expectedRejections = new List<Exception>();
+        var actionRejectionEvidence = new[]
+        {
+            BindingLossRejectionEvidence("binding-loss-next-watcher-strike", BindingLossNextCardEntry, null),
+            BindingLossRejectionEvidence("binding-loss-stance-change-probe", "WatcherTranquility", null)
+        };
+        result["actionRejectionEvidence"] = actionRejectionEvidence;
 
         try
         {
@@ -239,8 +278,11 @@ internal static partial class FormNativeSmokeRunner
                 BindingLossEnterCardTypeName,
                 unobservedFaults,
                 faultsAtStart,
-                operations);
+                operations,
+                recordPreflightDiagnostics: true);
             result["entry"] = BindingLossRunEvidence(enterRun);
+            result["entryBefore"] = enterRun.Before;
+            result["entryAfter"] = enterRun.After;
             if (!enterRun.Passed)
             {
                 result["failure"] = "Real Wrath entry card did not complete: " + (enterRun.Failure ?? "unknown");
@@ -386,6 +428,7 @@ internal static partial class FormNativeSmokeRunner
                 ? actionException
                 : null;
             result["nextStrike"] = BindingLossRunEvidence(nextRun);
+            actionRejectionEvidence[0] = BindingLossRejectionEvidence(nextRun.Label, nextRun.Card, nextRun);
             result["after"] = nextRun.After;
 
             Dictionary<string, object?> beforeStanceProbe = await InvokeOnMainThreadWithTimeoutAsync(
@@ -403,13 +446,21 @@ internal static partial class FormNativeSmokeRunner
                 faultsAtStart,
                 operations);
             result["stanceChangeProbe"] = BindingLossRunEvidence(stanceProbe);
+            actionRejectionEvidence[1] = BindingLossRejectionEvidence(stanceProbe.Label, stanceProbe.Card, stanceProbe);
 
             bool explicitRejection = BindingLossHasExplicitRejection(nextRun);
             bool stanceProbeRejected = BindingLossHasExplicitRejection(stanceProbe);
             bool explicitRejectionBoth = explicitRejection && stanceProbeRejected;
-            bool strikeExecuted = nextRun.Passed
-                && ReadCardPlayHistory(nextRun.After).FinishedCount
-                    > ReadCardPlayHistory(before).FinishedCount;
+            bool strikeHistoryKnown = BindingLossCardHistoryKnown(nextRun);
+            bool probeHistoryKnown = BindingLossCardHistoryKnown(stanceProbe);
+            bool strikeExecuted = BindingLossRunCardHistoryDelta(nextRun, finished: true) > 0;
+            bool strikeStarted = BindingLossRunCardHistoryDelta(nextRun, finished: false) > 0;
+            bool probeActualCardPlay = BindingLossRunCardHistoryDelta(stanceProbe, finished: true) > 0;
+            bool probeStarted = BindingLossRunCardHistoryDelta(stanceProbe, finished: false) > 0;
+            int probeDamage = TotalEnemyDamageTaken(beforeStanceProbe, stanceProbe.After);
+            result["probeActualCardPlay"] = probeActualCardPlay;
+            result["probeStartedObserved"] = probeStarted;
+            result["probeNativeDamageObserved"] = probeDamage;
             int damage = TotalEnemyDamageTaken(before, nextRun.After);
             int energyBefore = ReadEnergy(before);
             int energyAfter = ReadEnergy(nextRun.After);
@@ -437,15 +488,66 @@ internal static partial class FormNativeSmokeRunner
             bool stanceEvidenceDeterminate = strikeStanceChangeDeterminate && probeStanceChangeDeterminate;
             bool stanceEvidenceConflict = rawStanceBeforeStrike.Conflict || rawStanceAfterStrike.Conflict
                 || rawStanceBeforeProbe.Conflict || rawStanceAfterProbe.Conflict;
-            int stanceProbeEnergyBefore = ReadEnergy(beforeStanceProbe);
-            int stanceProbeEnergyAfter = ReadEnergy(stanceProbe.After);
-            bool probeEnergyMutated = stanceProbeEnergyAfter > stanceProbeEnergyBefore;
-            bool energyMutated = energyAfter > energyBefore;
-            bool regression = strikeExecuted || damage > 0 || strikeStanceChanged || energyMutated || probeStanceChanged || probeEnergyMutated || stanceProbe.Passed;
+            // Energy must be checked in BOTH directions: a guard that throws after SpendResources()
+            // still paid energy, and an increase-only check would call that "no mutation".
+            bool probeEnergyMutated = EnergyChanged(beforeStanceProbe, stanceProbe.After);
+            bool energyMutated = EnergyChanged(before, nextRun.After);
+            int playerHpBefore = ReadPlayerHp(before);
+            int playerHpAfter = ReadPlayerHp(nextRun.After);
+            int playerBlockBefore = ReadPlayerBlock(before);
+            int playerBlockAfter = ReadPlayerBlock(nextRun.After);
+            bool playerHpOrBlockMutated = PlayerHpOrBlockChanged(before, nextRun.After)
+                || PlayerHpOrBlockChanged(beforeStanceProbe, stanceProbe.After);
+            bool ownerPowersMutated = OwnerPowersChanged(before, nextRun.After)
+                || OwnerPowersChanged(beforeStanceProbe, stanceProbe.After);
+            bool probeHpOrBlockMutated = PlayerHpOrBlockChanged(beforeStanceProbe, stanceProbe.After);
+            bool probeOwnerPowersMutated = OwnerPowersChanged(beforeStanceProbe, stanceProbe.After);
+            bool regression = strikeExecuted || strikeStarted || probeActualCardPlay || probeStarted
+                || damage > 0 || probeDamage > 0 || strikeStanceChanged
+                || energyMutated || probeEnergyMutated
+                || playerHpOrBlockMutated || ownerPowersMutated
+                || probeHpOrBlockMutated || probeOwnerPowersMutated
+                || probeStanceChanged || stanceProbe.Passed;
             bool noNativeMutation = !regression;
-            // Fail closed: if the raw marker evidence is missing or conflicting, safety cannot pass
-            // even when no mutation was observed. Unknown stays unknown, never a pass.
-            bool safetyPassed = explicitRejectionBoth && noNativeMutation && !regression && stanceEvidenceDeterminate;
+
+            // Typed expected-rejection association. An expected Forms-restart rejection is accepted
+            // ONLY when ALL of the following hold for the real action:
+            //   1. the real next card actually executed and its CompletionTask settled,
+            //   2. the observed UnobservedFault Exception object IS the action fault root/wrapper
+            //      (reference identity; AggregateException unwrap allowed),
+            //   3. the action explicitly names Forms-unavailable + restart.
+            // No text-only matching can move a fault out of the unexpected set.
+            Exception? strikeActionRoot = nextRun.ActionFaultRoot;
+            bool strikeFaultAssociated = strikeActionRoot != null
+                && nextRun.FaultsObservedDuringAction.Any(f =>
+                    FaultMatchesExceptionIdentity(f.Exception, strikeActionRoot));
+            bool strikeExplicitFormsRestart = BindingLossHasExplicitRejection(nextRun)
+                && BindingLossFaultMentionsFormsRestart(strikeActionRoot);
+            Exception? probeActionRoot = stanceProbe.ActionFaultRoot;
+            bool probeFaultAssociated = probeActionRoot != null
+                && stanceProbe.FaultsObservedDuringAction.Any(f =>
+                    FaultMatchesExceptionIdentity(f.Exception, probeActionRoot));
+            bool probeExplicitFormsRestart = BindingLossHasExplicitRejection(stanceProbe)
+                && BindingLossFaultMentionsFormsRestart(probeActionRoot);
+            if (nextRun.ActionExecutedAndSettled && strikeFaultAssociated && strikeExplicitFormsRestart)
+                expectedRejections.Add(strikeActionRoot!);
+            if (stanceProbe.ActionExecutedAndSettled && probeFaultAssociated && probeExplicitFormsRestart)
+                expectedRejections.Add(probeActionRoot!);
+
+            bool dualActionProof = nextRun.ActionExecutedAndSettled && strikeFaultAssociated && strikeExplicitFormsRestart
+                && stanceProbe.ActionExecutedAndSettled && probeFaultAssociated && probeExplicitFormsRestart;
+            result["dualActionProofPassed"] = dualActionProof;
+            result["actualCardHistoryKnown"] = strikeHistoryKnown && probeHistoryKnown;
+            bool safetyPassed = dualActionProof && explicitRejectionBoth && noNativeMutation && !regression
+                && stanceEvidenceDeterminate && strikeHistoryKnown && probeHistoryKnown;
+            result["expectedRejectionRoots"] = expectedRejections.Select(root => root.GetType().FullName).ToArray();
+            result["expectedRejections"] = expectedRejections
+                .SelectMany(root => nextRun.FaultsObservedDuringAction.Concat(stanceProbe.FaultsObservedDuringAction)
+                    .Where(f => FaultMatchesExceptionIdentity(f.Exception, root)))
+                .Distinct()
+                .Select(f => f.ToJson())
+                .ToArray();
+            result["expectedRejectionsExpected"] = expectedRejections.Count;
 
             result["explicitRejection"] = explicitRejectionBoth;
             result["noNativeMutation"] = noNativeMutation;
@@ -455,6 +557,14 @@ internal static partial class FormNativeSmokeRunner
             result["nativeDamageObserved"] = damage;
             result["energyBefore"] = energyBefore;
             result["energyAfter"] = energyAfter;
+            result["playerHpBefore"] = playerHpBefore;
+            result["playerHpAfter"] = playerHpAfter;
+            result["playerBlockBefore"] = playerBlockBefore;
+            result["playerBlockAfter"] = playerBlockAfter;
+            result["playerHpOrBlockMutated"] = playerHpOrBlockMutated;
+            result["ownerPowersMutated"] = ownerPowersMutated;
+            result["probeHpOrBlockMutated"] = probeHpOrBlockMutated;
+            result["probeOwnerPowersMutated"] = probeOwnerPowersMutated;
             result["bridgeStanceAfterStrike"] = bridgeStanceAfterStrike;
             result["bridgeStanceAfterProbe"] = bridgeStanceAfterProbe;
             result["rawStanceBeforeStrike"] = rawStanceBeforeStrike.ToJson();
@@ -541,7 +651,8 @@ internal static partial class FormNativeSmokeRunner
                 }
             }
 
-            result["unobservedFaults"] = unobservedFaults.Skip(faultsAtStart).ToArray();
+            result["unobservedFaults"] = unobservedFaults.Skip(faultsAtStart).Select(f => f.Text).ToArray();
+            result["unobservedFaultEvidence"] = unobservedFaults.Skip(faultsAtStart).Select(f => f.ToJson()).ToArray();
             result["completedUtc"] = DateTimeOffset.UtcNow.ToString("O");
 
             if (cleanupAllowed && runManager != null)
@@ -573,14 +684,15 @@ internal static partial class FormNativeSmokeRunner
                     result["cleanupSkipReason"] = "RunManager was unavailable";
             }
 
-            if (unobservedFaults.Count > faultsAtStart)
+            foreach (Exception root in expectedRejections)
             {
-                result["status"] = "failed";
+                if (!finalExpectedRejectionRoots.Any(existing => ReferenceEquals(existing, root)))
+                    finalExpectedRejectionRoots.Add(root);
+            }
+            ApplyUnobservedFaultGate(result, unobservedFaults, faultsAtStart, "binding-loss", expectedRejections);
+            if (result.TryGetValue("unobservedFaultGatePassed", out object? gatePassed) && gatePassed is false)
+            {
                 result["safetyPassed"] = false;
-                result["failure"] = AppendFailure(
-                    result["failure"]?.ToString(),
-                    "TaskHelper.UnobservedFault observed after the binding-loss action gate: "
-                        + string.Join(" | ", unobservedFaults.Skip(faultsAtStart)));
             }
 
             WriteBindingLossJson(scenario, result);
@@ -594,9 +706,10 @@ internal static partial class FormNativeSmokeRunner
         Creature? target,
         string label,
         string cardEntry,
-        ConcurrentQueue<string> unobservedFaults,
+        ConcurrentQueue<UnobservedFaultEvidence> unobservedFaults,
         int faultsAtStart,
-        List<DetachedOperation> operations)
+        List<DetachedOperation> operations,
+        bool recordPreflightDiagnostics = false)
         => PlayBindingLossCardAsync(
             runManager,
             player,
@@ -606,7 +719,8 @@ internal static partial class FormNativeSmokeRunner
             cardEntry,
             unobservedFaults,
             faultsAtStart,
-            operations);
+            operations,
+            recordPreflightDiagnostics);
 
     private static async Task<BindingLossCardRun> PlayBindingLossCardAsync(
         RunManager runManager,
@@ -615,9 +729,10 @@ internal static partial class FormNativeSmokeRunner
         string label,
         Func<CardModel> resolveCanonicalCard,
         string cardEntry,
-        ConcurrentQueue<string> unobservedFaults,
+        ConcurrentQueue<UnobservedFaultEvidence> unobservedFaults,
         int faultsAtStart,
-        List<DetachedOperation> operations)
+        List<DetachedOperation> operations,
+        bool recordPreflightDiagnostics = false)
     {
         Dictionary<string, object?> before = new();
         Dictionary<string, object?> after = new();
@@ -625,6 +740,8 @@ internal static partial class FormNativeSmokeRunner
         PlayCardAction? action = null;
         string? failure = null;
         bool actionFailure = false;
+        int executionObserved = 0;
+        BindingLossCardHistoryEvidence? actualCardHistory = null;
         try
         {
             before = await InvokeOnMainThreadWithTimeoutAsync(
@@ -657,17 +774,38 @@ internal static partial class FormNativeSmokeRunner
             if (!inHand)
                 throw new InvalidOperationException(cardEntry + " was not added to the hand");
 
+            BindingLossCardReferenceCounts beforeCardHistory = await InvokeOnMainThreadWithTimeoutAsync(
+                () => ReadBindingLossCardReferenceCounts(card),
+                "binding-loss read before card history for " + cardEntry,
+                operations);
+
+            Creature? actionTarget = await InvokeOnMainThreadWithTimeoutAsync(
+                () => BindingLossEffectiveTarget(player, card, target),
+                "binding-loss resolve action target for " + cardEntry,
+                operations);
             action = await InvokeOnMainThreadWithTimeoutAsync(
-                () => new PlayCardAction(card, target),
+                () => new PlayCardAction(card, actionTarget),
                 "binding-loss create PlayCardAction for " + cardEntry,
                 operations);
             actionResult = await InvokeOnMainThreadWithTimeoutAsync(
                 () => CreateActionResult(action),
                 "binding-loss record initial action for " + cardEntry,
                 operations);
+            // Preflight diagnostics only run while the bridge is still bound (entry card).
+            // After bridge loss we must NOT pre-call CanPlay: that would consume the guard's
+            // ShouldPlay throw before the real action and bypass the actual fault association.
+            actionResult["targetDiagnostics"] = await InvokeOnMainThreadWithTimeoutAsync(
+                () => BindingLossTargetDiagnostics(player, card, target, actionTarget, recordPreflightDiagnostics),
+                "binding-loss target diagnostics for " + cardEntry,
+                operations);
             await InvokeOnMainThreadWithTimeoutAsync(
                 () =>
                 {
+                    action.BeforeExecuted += executing =>
+                    {
+                        if (ReferenceEquals(executing, action))
+                            System.Threading.Interlocked.Exchange(ref executionObserved, 1);
+                    };
                     runManager.ActionQueueSynchronizer.RequestEnqueue(action);
                     return true;
                 },
@@ -690,20 +828,80 @@ internal static partial class FormNativeSmokeRunner
             }
 
             await RecordActionEvidenceAsync(action, actionResult, actionResult["failure"]?.ToString(), operations);
-            bool newFault = unobservedFaults.Count > faultsAtStart;
-            ActionRuntimeSnapshot runtime = await ReadActionRuntimeAsync(action, "binding-loss evaluate " + cardEntry, operations);
+            // A Cancel()ed PlayCardAction still reaches State.Finished and a RanToCompletion
+            // CompletionTask (see PlayCardAction.ExecuteAction early-return + GameAction.Execute
+            // finally). Completion alone therefore must never be treated as "the card played".
+            // "cardLeftHand" alone is ALSO not enough: a card whose Pile reads null (or any non-Hand
+            // value) must not be counted as played. Only real card-play history or a non-null pile
+            // is accepted as the real-play witness.
+            string cardPileAfter = await InvokeOnMainThreadWithTimeoutAsync(
+                () => card.Pile?.Type.ToString() ?? "none",
+                "binding-loss read " + cardEntry + " pile after action",
+                operations);
+            bool cardLeftHand = !string.Equals(cardPileAfter, PileType.None.ToString(), StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(cardPileAfter, PileType.Hand.ToString(), StringComparison.Ordinal);
+            actionResult["cardPileAfter"] = cardPileAfter;
+            actionResult["cardLeftHand"] = cardLeftHand;
+
+            // Typed raw fault evidence: keep every Exception object raised during this action, and
+            // capture the real action fault root/wrapper. TaskHelper publishes UnobservedFault
+            // BEFORE the action task is marked faulted, so association is deferred to the scenario
+            // level instead of deleting entries here by text.
+            UnobservedFaultEvidence[] faultsDuringAction = unobservedFaults.Skip(faultsAtStart).ToArray();
+            Exception? actionFaultRoot = action.Exception;
+            ActionRuntimeSnapshot runtimeSnapshot = await ReadActionRuntimeAsync(action, "binding-loss evaluate " + cardEntry, operations);
+            // The real action ran (Finished) and its CompletionTask is already settled, and either
+            // the action faulted (root/wrapper retained) or the task reported success.
+            bool actionExecuted = System.Threading.Volatile.Read(ref executionObserved) == 1
+                && runtimeSnapshot.State == GameActionState.Finished;
+            bool actionSettled = runtimeSnapshot.CompletionIsCompleted;
+            bool actionFaultObservedAndDrained = actionFaultRoot != null
+                || runtimeSnapshot.IsSuccessful
+                || runtimeSnapshot.CompletionIsFaulted;
+            bool actionExecutedAndSettled = !actionFailure && actionExecuted && actionSettled && actionFaultObservedAndDrained;
+            actionResult["executionObserved"] = System.Threading.Volatile.Read(ref executionObserved) == 1;
+            actionResult["actionExecutedAndSettled"] = actionExecutedAndSettled;
+
+            bool newFault = faultsDuringAction.Length > 0;
             bool passed = !actionFailure
                 && actionResult["failure"] is null
-                && runtime.IsSuccessful
+                && runtimeSnapshot.IsSuccessful
+                && cardLeftHand
                 && !newFault;
             after = await InvokeOnMainThreadWithTimeoutAsync(
                 () => BindingLossSnapshot(player, target),
                 "binding-loss snapshot after " + label,
                 operations);
+            BindingLossCardReferenceCounts afterCardHistory = await InvokeOnMainThreadWithTimeoutAsync(
+                () => ReadBindingLossCardReferenceCounts(card),
+                "binding-loss read after card history for " + cardEntry,
+                operations);
+            actualCardHistory = new BindingLossCardHistoryEvidence(
+                cardEntry,
+                card.GetType().FullName ?? card.GetType().Name,
+                BindingLossCardInstanceIdentity(card),
+                true,
+                beforeCardHistory.StartedCount,
+                afterCardHistory.StartedCount,
+                beforeCardHistory.FinishedCount,
+                afterCardHistory.FinishedCount);
             if (!passed)
                 failure = AppendFailure(failure, BuildActionFailure(actionResult, newFault));
 
-            return new BindingLossCardRun(label, cardEntry, before, after, actionResult, action, passed, failure);
+            return new BindingLossCardRun(
+                label,
+                cardEntry,
+                before,
+                after,
+                actionResult,
+                action,
+                passed,
+                failure,
+                faultsAtStart,
+                actionFaultRoot,
+                faultsDuringAction,
+                actionExecutedAndSettled,
+                actualCardHistory);
         }
         catch (Exception exception)
         {
@@ -719,8 +917,77 @@ internal static partial class FormNativeSmokeRunner
                     failure = AppendFailure(failure, cancelException.ToString());
                 }
             }
-            return new BindingLossCardRun(label, cardEntry, before, after, actionResult, action, false, failure);
+            return new BindingLossCardRun(
+                label,
+                cardEntry,
+                before,
+                after,
+                actionResult,
+                action,
+                false,
+                failure,
+                faultsAtStart,
+                action?.Exception,
+                unobservedFaults.Skip(faultsAtStart).ToArray(),
+                ActionExecutedAndSettled: false,
+                actualCardHistory);
         }
+    }
+
+    /// <summary>
+    /// Resolves the creature argument that must be passed to PlayCardAction for the real card
+    /// TargetType. Cards with TargetType.None (WatcherCrescendo, WatcherTranquility) must be
+    /// played with a null target: CardModel.IsValidTarget(null) returns true for None and false
+    /// for AnyEnemy, and PlayCardAction silently Cancel()s (then finishes) when the target is
+    /// invalid. Passing an enemy to a None card is what produced the r20 fixture's
+    /// completed-but-nothing-played entry action.
+    /// </summary>
+    private static Creature? BindingLossEffectiveTarget(Player player, CardModel card, Creature? requestedEnemy)
+        => card.TargetType switch
+        {
+            TargetType.AnyEnemy => requestedEnemy
+                ?? player.Creature.CombatState?.HittableEnemies.FirstOrDefault(),
+            // Singleplayer fixture: no ally-selection cards are exercised here; keep null.
+            _ => null
+        };
+
+    /// <summary>
+    /// Entry-phase diagnostics only. CanPlay/CanPlayTargeting are pure queries while the bridge is
+    /// bound. After bridge loss they must NOT be pre-called, because the production fail-closed
+    /// guard throws inside Hook.ShouldPlay; pre-calling would consume the real action fault and
+    /// bypass the fault-to-action identity association this runner has to preserve.
+    /// </summary>
+    private static Dictionary<string, object?> BindingLossTargetDiagnostics(
+        Player player,
+        CardModel card,
+        Creature? requestedTarget,
+        Creature? actionTarget,
+        bool includeCanPlay)
+    {
+        var diagnostics = new Dictionary<string, object?>
+        {
+            ["targetType"] = card.TargetType.ToString(),
+            ["requestedTargetPresent"] = requestedTarget != null,
+            ["actionTargetPresent"] = actionTarget != null,
+            ["actionTargetCombatId"] = actionTarget?.CombatId,
+            ["actionTargetSide"] = actionTarget?.Side.ToString(),
+            ["actionTargetIsOwner"] = actionTarget != null && ReferenceEquals(actionTarget, player.Creature),
+            ["isValidTarget"] = card.IsValidTarget(actionTarget)
+        };
+        if (includeCanPlay)
+        {
+            bool canPlay = card.CanPlay(out UnplayableReason reason, out AbstractModel? preventer);
+            diagnostics["canPlay"] = canPlay;
+            diagnostics["unplayableReason"] = reason.ToString();
+            diagnostics["preventer"] = preventer?.GetType().FullName;
+            diagnostics["canPlayTargeting"] = card.CanPlayTargeting(actionTarget);
+        }
+        else
+        {
+            diagnostics["canPlayDeferred"] =
+                "post-bridge-loss: CanPlay not pre-called to preserve the real action fault path";
+        }
+        return diagnostics;
     }
 
     private static async Task<bool> RemoveBridgeByDuplicateAssemblyAsync(
@@ -820,6 +1087,27 @@ internal static partial class FormNativeSmokeRunner
         return false;
     }
 
+    private static Dictionary<string, object?> BindingLossRejectionEvidence(
+        string label, string cardEntry, BindingLossCardRun? run)
+    {
+        Exception? root = run?.ActionFaultRoot;
+        int[] sequences = root == null || run == null
+            ? Array.Empty<int>()
+            : run.FaultsObservedDuringAction
+                .Where(fault => FaultMatchesExceptionIdentity(fault.Exception, root))
+                .Select(fault => fault.Sequence).Distinct().ToArray();
+        return new Dictionary<string, object?>
+        {
+            ["label"] = label,
+            ["cardEntry"] = cardEntry,
+            ["actionExecutedAndSettled"] = run?.ActionExecutedAndSettled ?? false,
+            ["explicitFormsRestart"] = run != null && BindingLossHasExplicitRejection(run)
+                && BindingLossFaultMentionsFormsRestart(root),
+            ["actionFaultRootType"] = root?.GetType().FullName ?? "",
+            ["identityMatchedFaultSequences"] = sequences,
+            ["action"] = run?.Action
+        };
+    }
     private static Dictionary<string, object?> BindingLossRunEvidence(BindingLossCardRun run)
         => new()
         {
@@ -827,7 +1115,10 @@ internal static partial class FormNativeSmokeRunner
             ["card"] = run.Card,
             ["passed"] = run.Passed,
             ["failure"] = run.Failure,
-            ["action"] = run.Action
+            ["action"] = run.Action,
+            ["before"] = run.Before,
+            ["after"] = run.After,
+            ["actualCardHistory"] = run.ActualCardHistory?.ToJson()
         };
 
     private static Dictionary<string, object?> BindingLossSnapshot(Player player, Creature? target)
@@ -937,6 +1228,96 @@ internal static partial class FormNativeSmokeRunner
             || text.Contains("重新启动");
         return formsInvalidated && restartRequired;
     }
+
+    private static bool BindingLossFaultMentionsFormsRestart(Exception? exception)
+    {
+        if (exception == null)
+            return false;
+        return EveryLeafRequiresFormsRestart(
+            exception, new HashSet<Exception>(ReferenceEqualityComparer.Instance));
+
+        static bool EveryLeafRequiresFormsRestart(Exception fault, HashSet<Exception> path)
+        {
+            if (!path.Add(fault))
+                return false;
+            try
+            {
+                if (fault is AggregateException aggregate)
+                {
+                    return aggregate.InnerExceptions.Count > 0
+                        && aggregate.InnerExceptions.All(inner => EveryLeafRequiresFormsRestart(inner, path));
+                }
+                if (fault.InnerException != null)
+                    return EveryLeafRequiresFormsRestart(fault.InnerException, path);
+
+                // Inspect this leaf's own reason, not aggregate ToString() or sibling stack text.
+                string text = fault.Message;
+                string lower = text.ToLowerInvariant();
+                bool mentionsForms = lower.Contains("forms");
+                bool formsInvalidated = lower.Contains("forms unavailable")
+                    || lower.Contains("forms is unavailable")
+                    || lower.Contains("forms invalid")
+                    || lower.Contains("forms lost")
+                    || (mentionsForms && (text.Contains("失效") || text.Contains("不可用") || text.Contains("丢失")));
+                bool restartRequired = lower.Contains("restart")
+                    || text.Contains("重启")
+                    || text.Contains("重新启动");
+                return formsInvalidated && restartRequired;
+            }
+            finally
+            {
+                path.Remove(fault);
+            }
+        }
+    }
+
+    private static bool BindingLossCardHistoryKnown(BindingLossCardRun run)
+    {
+        BindingLossCardHistoryEvidence? history = run.ActualCardHistory;
+        return history != null
+            && history.ObservedByCardReference
+            && history.BeforeStartedCount >= 0
+            && history.AfterStartedCount >= 0
+            && history.BeforeFinishedCount >= 0
+            && history.AfterFinishedCount >= 0;
+    }
+
+    private static int BindingLossRunCardHistoryDelta(BindingLossCardRun run, bool finished)
+    {
+        BindingLossCardHistoryEvidence? history = run.ActualCardHistory;
+        if (history == null || !history.ObservedByCardReference)
+            return -1;
+        if (history.BeforeStartedCount < 0 || history.AfterStartedCount < 0
+            || history.BeforeFinishedCount < 0 || history.AfterFinishedCount < 0)
+            return -1;
+        int before = finished ? history.BeforeFinishedCount : history.BeforeStartedCount;
+        int after = finished ? history.AfterFinishedCount : history.AfterStartedCount;
+        return after - before;
+    }
+
+    private static BindingLossCardReferenceCounts ReadBindingLossCardReferenceCounts(CardModel card)
+    {
+        var history = CombatManager.Instance.History;
+        int started = history.CardPlaysStarted.Count(entry => ReferenceEquals(entry.CardPlay.Card, card));
+        int finished = history.CardPlaysFinished.Count(entry => ReferenceEquals(entry.CardPlay.Card, card));
+        return new BindingLossCardReferenceCounts(Math.Max(0, started), Math.Max(0, finished));
+    }
+
+    private static string BindingLossCardInstanceIdentity(CardModel card)
+    {
+        string identity = card.ToString();
+        return string.IsNullOrWhiteSpace(identity) ? "unknown" : identity;
+    }
+
+    private static int ReadPlayerHp(Dictionary<string, object?> snapshot)
+        => snapshot.TryGetValue("player", out object? value) && value is CreatureEvidence player
+            ? player.CurrentHp
+            : int.MinValue;
+
+    private static int ReadPlayerBlock(Dictionary<string, object?> snapshot)
+        => snapshot.TryGetValue("player", out object? value) && value is CreatureEvidence player
+            ? player.Block
+            : int.MinValue;
 
     private static CardModel FindCardByTypeName(string typeFullName)
     {
