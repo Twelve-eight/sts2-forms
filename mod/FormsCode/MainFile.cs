@@ -20,6 +20,13 @@ namespace Forms.FormsCode;
 /// Round18/r33: the process-lifetime FormStanceSafetyGuard is installed first and explicitly,
 /// installs exactly two prefixes (PowerCmd.Remove and PlayCardAction.ExecuteAction), is skipped
 /// by the ordinary scan, and is part of PatchesHealthy. It is not removed by Shutdown.
+///
+/// r41 (2026-10-06): when the legacy Spire1 assembly still compiles the same ten form models,
+/// FormSpire1CoexistenceGuard detects it (loaded assembly or already-discovered DLL metadata),
+/// installs the two registration-fuse faces and then this initializer skips ALL ordinary Forms
+/// work: no SimpleLoc, no SafetyGuard, no ordinary patches and no Watcher bridge. Forms therefore
+/// never registers a duplicate model and never installs any patch in that configuration, while
+/// Spire1 keeps the ten historical SPIRE1-* identities.
 /// </summary>
 [ModInitializer(nameof(Initialize))]
 public partial class MainFile : Node
@@ -47,6 +54,29 @@ public partial class MainFile : Node
 
     public static void Initialize()
     {
+        // r41: this MUST stay the first statement. When legacy Spire1 carries the same ten form
+        // models, the engine's unconditional ModelDb sweep would duplicate every SPIRE1-* id.
+        // The guard detects coexistence (load-order independent) and installs the two registration
+        // fuse faces before anything else in Forms runs. On a positive result this initializer
+        // returns immediately: no SimpleLoc, no safety patches, no ordinary patch scan and no
+        // Watcher bridge are installed, so Forms contributes no duplicate model and no patch.
+        try
+        {
+            if (FormSpire1CoexistenceGuard.EvaluateAndInstall())
+            {
+                Logger.Warn("[Forms] fail-closed: legacy Spire1 form models are present; "
+                    + "Forms will not register its duplicate models, install patches or start the Watcher bridge. "
+                    + "Detection: " + FormSpire1CoexistenceGuard.DetectionReason);
+                return;
+            }
+        }
+        catch (Exception e)
+        {
+            // Detection itself must never take down the ordinary mod-load path. If it throws, the
+            // guard reported "not detected" and normal Forms behavior continues.
+            Logger.Error("[Forms] Spire1 coexistence guard threw " + e.GetType().Name + ": " + e.Message);
+        }
+
         try
         {
             // SimpleLoc converts !D!/!B!/*word* tokens in this mod's localization tables.

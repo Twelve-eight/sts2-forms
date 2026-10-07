@@ -211,18 +211,18 @@ public sealed class DemonFormPower : CustomPowerModel
         data.strengthRemovedHandler = null;
     }
 
-    private static async Task ForgetPurgedStrength(Creature owner, Data data)
+    private static Task ForgetPurgedStrength(Creature owner, Data data)
     {
         StrengthPower? tracked = data.strength;
         if (tracked == null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         StrengthPower? current = owner.GetPower<StrengthPower>();
         if (ReferenceEquals(current, tracked))
         {
-            return;
+            return Task.CompletedTask;
         }
 
         bool zeroAggregate = ReferenceEquals(data.removedStrength, tracked)
@@ -240,7 +240,7 @@ public sealed class DemonFormPower : CustomPowerModel
             // carries this form's contribution. Clear it before a later unrelated Strength can
             // absorb the form's withdrawal.
             data.grantedStrength = 0m;
-            return;
+            return Task.CompletedTask;
         }
 
         // Strength is an AllowNegative power. When an external -n modification cancels the
@@ -251,7 +251,7 @@ public sealed class DemonFormPower : CustomPowerModel
         data.grantedStrength = 0m;
         if (owner.IsDead || owner.CombatState == null || CombatManager.Instance.IsOverOrEnding)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         // A non-null current instance was already classified as a replacement above and returned.
@@ -261,6 +261,8 @@ public sealed class DemonFormPower : CustomPowerModel
             StrengthPower restored = (StrengthPower)ModelDb.Power<StrengthPower>().ToMutable();
             restored.ApplyInternal(owner, -granted, silent: true);
         }
+
+        return Task.CompletedTask;
     }
 
     public override decimal ModifyDamageAdditive(Creature? target, decimal amount, ValueProp props, Creature? dealer, CardModel? cardSource, CardPlay? cardPlay)

@@ -32,6 +32,11 @@ namespace Forms.FormsCode;
 /// Round3 additions: a binding generation invalidates in-flight async callbacks after teardown,
 /// the Bound fast path re-checks the exact Watcher assembly identity, and a persistent but bounded
 /// main-thread pump consumes late AssemblyLoad notifications after the menu is already ready.
+///
+/// r41: when FormSpire1CoexistenceGuard detected the legacy Spire1 form models, the bridge is
+/// permanently unavailable and never installs a patch or starts a pump. The initializer returns
+/// before touching the bridge in that configuration, but this short-circuit also covers a late
+/// load or a direct caller.
 /// </summary>
 public static class FormStanceWatcherBridge
 {
@@ -79,6 +84,7 @@ public static class FormStanceWatcherBridge
     private static long _pumpBudgetEpoch = -1;
     private static int _pumpIdleFrames;
     private static bool _pumpStopRequested;
+    private static bool _pumpAttachPending;
     private static int _mainThreadManagedId;
 
     public static bool IsAvailable
@@ -144,6 +150,16 @@ public static class FormStanceWatcherBridge
     {
         lock (Gate)
         {
+            if (FormSpire1CoexistenceGuard.CoexistenceDetected)
+            {
+                // r41 fail-closed: Spire1 owns the colliding form models. Never install bridge
+                // patches. P3-2: this late/direct-call path must go through the same Terminal
+                // cleanup as every other terminal transition so a bridge that was already Bound
+                // cannot leave installed patches, a pump, an AssemblyLoad subscription or a
+                // stale binding generation behind.
+                EnterCoexistenceTerminalLocked();
+                return false;
+            }
             if (_state == BridgeState.Bound)
             {
                 // Round3: a Bound bridge still has to notice a Watcher AssemblyLoad that could be a
@@ -257,6 +273,13 @@ public static class FormStanceWatcherBridge
     {
         lock (Gate)
         {
+            if (FormSpire1CoexistenceGuard.CoexistenceDetected)
+            {
+                // P3-2: same Terminal cleanup as TryBind; a Bound bridge must not keep patches
+                // or a pump after coexistence is observed on this main-thread entry.
+                EnterCoexistenceTerminalLocked();
+                return false;
+            }
             if (_state == BridgeState.Bound)
             {
                 // Keep the O(1) consumer alive even if the bind-time pump install failed (for
@@ -398,12 +421,21 @@ public static class FormStanceWatcherBridge
 
     /// <summary>
     /// Starts the O(1) main-thread pump while Retryable or Bound. Must run on the Godot main
-    /// thread (it creates a Node). Idempotent: at most one pump exists.
+    /// thread (it creates a Node). The node attach is queued through Godot's deferred call so a
+    /// scene root that is still setting up children is never asked to AddChild synchronously.
+    /// Idempotent: at most one pump exists.
     /// </summary>
     public static void EnsurePumpForRetry()
     {
         lock (Gate)
         {
+            if (FormSpire1CoexistenceGuard.CoexistenceDetected)
+            {
+                // P3-2: ensure a coexistence observation cannot leave an existing Bound bridge
+                // (and therefore its installed targets) alive without going through Terminal.
+                EnterCoexistenceTerminalLocked();
+                return;
+            }
             StartPumpLocked();
         }
     }
@@ -412,24 +444,9 @@ public static class FormStanceWatcherBridge
     {
         if (_state is not (BridgeState.Retryable or BridgeState.Bound))
             return;
-        if (_pumpNode != null)
-        {
-            if (Godot.GodotObject.IsInstanceValid(_pumpNode) && _pumpNode.IsInsideTree())
-                return; // Exactly one live consumer already exists.
-            // Either the deferred attach is still queued or the node died. A later known
-            // main-thread entry (menu ready / next bind) is the right place to replace it, so
-            // repeated init/menu/bind entries converge to exactly one live consumer and the
-            // stale deferred callable becomes a harmless no-op.
-            if (Godot.GodotObject.IsInstanceValid(_pumpNode))
-                _pumpNode.QueueFree();
-            _pumpNode = null;
-            _pumpPendingAttempts = 0;
-            _pumpSkipCountdown = 0;
-            _pumpIdleFrames = 0;
-        }
-        // Establishing the pump touches Godot (scene tree / AddChild). Every caller of this
-        // method is a known main-thread entry (ModelDb.Init postfix or NMainMenu._Ready); the
-        // AssemblyLoad notification thread never calls it.
+        // Establishing the pump touches Godot (scene tree / deferred AddChild). Every caller of
+        // this method is a known main-thread entry (ModelDb.Init postfix or NMainMenu._Ready);
+        // the AssemblyLoad notification thread never calls it.
         Godot.Node? root = null;
         try
         {
@@ -443,42 +460,75 @@ public static class FormStanceWatcherBridge
         }
         if (root == null)
             return;
+        if (_pumpNode != null)
+        {
+            if (Godot.GodotObject.IsInstanceValid(_pumpNode) && _pumpNode.IsInsideTree())
+                return; // Exactly one live consumer already exists.
+            // A deferred attach for this node is already queued. Re-queue it instead of freeing
+            // and recreating the node, so repeated init/menu/bind entries stay idempotent and a
+            // dropped callable can not leave the pump permanently outside the tree;
+            // AttachPumpDeferred re-checks ownership, so an extra queued attach is a no-op.
+            if (_pumpAttachPending && _pumpNode is FormStanceBridgePump pending)
+            {
+                Godot.Callable.From(() => AttachPumpDeferred(root, pending)).CallDeferred();
+                return;
+            }
+            // The node died, or a previous deferred attach was rejected: replace it on this
+            // known main-thread entry. The stale deferred callable becomes a harmless no-op
+            // because AttachPumpDeferred re-checks ownership under the gate.
+            if (Godot.GodotObject.IsInstanceValid(_pumpNode))
+                _pumpNode.QueueFree();
+            _pumpNode = null;
+            _pumpAttachPending = false;
+            _pumpPendingAttempts = 0;
+            _pumpSkipCountdown = 0;
+            _pumpIdleFrames = 0;
+        }
         FormStanceBridgePump? pump = null;
         try
         {
-            pump = new FormStanceBridgePump();
-            _pumpNode = pump;
+            FormStanceBridgePump created = new FormStanceBridgePump();
+            pump = created;
+            _pumpNode = created;
             _pumpPendingAttempts = 0;
             _pumpSkipCountdown = 0;
             _pumpBudgetEpoch = -1;
             _pumpIdleFrames = PumpIdleRearmFrames;
             _pumpStopRequested = false;
             _mainThreadManagedId = Environment.CurrentManagedThreadId;
-            // ModelDb.Init runs while NGame is still entering the tree. Godot then rejects a
-            // synchronous AddChild with "Parent node is busy setting up children" without
-            // throwing; the node would never enter the tree, so _Ready/_Process would never run.
-            root.AddChild(pump);
+            // ModelDb.Init runs while NGame is still entering the tree, so the scene root is
+            // busy setting up children and a synchronous AddChild is rejected with the Godot
+            // ERROR "Parent node is busy setting up children" (it does not throw, so the node
+            // would silently never enter the tree). Use the Godot-recommended deferred attach:
+            // the node is added on the next idle frame, after the scene tree has finished
+            // setting up children. AttachPumpDeferred re-checks single-consumer ownership and
+            // the lifecycle under the gate, so Shutdown/Terminal still refuse a late attach.
+            _pumpAttachPending = true;
+            Godot.Callable.From(() => AttachPumpDeferred(root, created)).CallDeferred();
         }
         catch (Exception error)
         {
             Log.Error("Forms: main-thread pump install failed: " + error.Message);
-        }
-        // Whether AddChild returned without attaching (busy parent) or threw, the single
-        // pending node must not stay outside the tree. Re-attach it on idle from the main
-        // thread; the ownership check in AttachPumpDeferred keeps a replaced node harmless.
-        if (pump != null && ReferenceEquals(_pumpNode, pump)
-            && Godot.GodotObject.IsInstanceValid(pump) && pump.GetParent() == null)
-        {
-            FormStanceBridgePump pending = pump;
-            Godot.Callable.From(() => AttachPumpDeferred(root, pending)).CallDeferred();
+            _pumpAttachPending = false;
+            _pumpNode = null;
+            try
+            {
+                if (pump != null && Godot.GodotObject.IsInstanceValid(pump))
+                    pump.QueueFree();
+            }
+            catch (Exception freeError)
+            {
+                Log.Error("Forms: pump cleanup after failed install failed: " + freeError.Message);
+            }
         }
     }
 
     /// <summary>
-    /// Idle-time attach used only when the synchronous <see cref="Godot.Node.AddChild"/> was
-    /// rejected because the parent was still setting up its children. Runs on the Godot main
-    /// thread; re-checks the single-consumer ownership and the current lifecycle under the gate
-    /// so a Terminal/Shutdown that landed in between frees the pending node instead of adding it.
+    /// Idle-time attach for the main-thread pump. Every attach goes through here so the node is
+    /// added by Godot's deferred queue instead of synchronously while the scene root is still
+    /// setting up children. Runs on the Godot main thread; re-checks the single-consumer ownership
+    /// and the current lifecycle under the gate so a Terminal/Shutdown that landed in between frees
+    /// the pending node instead of adding it.
     /// </summary>
     private static void AttachPumpDeferred(Godot.Node root, FormStanceBridgePump pump)
     {
@@ -486,6 +536,7 @@ public static class FormStanceWatcherBridge
         {
             if (!ReferenceEquals(_pumpNode, pump))
                 return; // Replaced by a newer entry; leave its state alone.
+            _pumpAttachPending = false; // This queued attach is now executing for the current node.
             if (_state is BridgeState.Terminal or BridgeState.ShuttingDown || _pumpStopRequested)
             {
                 // The bridge closed after scheduling this attach: release on the main thread.
@@ -535,6 +586,7 @@ public static class FormStanceWatcherBridge
             _pumpSkipCountdown = 0;
             _pumpIdleFrames = 0;
             Volatile.Write(ref _assemblyLoadPending, false);
+            _pumpAttachPending = false;
             _pumpStopRequested = false;
             return;
         }
@@ -552,6 +604,7 @@ public static class FormStanceWatcherBridge
         _pumpIdleFrames = 0;
         Volatile.Write(ref _assemblyLoadPending, false);
         _pumpNode = null;
+        _pumpAttachPending = false;
         _pumpStopRequested = false;
         try
         {
@@ -741,6 +794,14 @@ public static class FormStanceWatcherBridge
         if (!ReferenceEquals(current, bound))
             return false;
         return string.Equals(AssemblyIdentity(current), _boundAssemblyIdentity, StringComparison.Ordinal);
+    }
+
+    private static void EnterCoexistenceTerminalLocked()
+    {
+        if (_state == BridgeState.Terminal)
+            return;
+        EnterTerminalLocked("Forms disabled: an enumerable Spire1 form model collides with Forms; "
+            + "Forms does not register the colliding models or install patches in this configuration");
     }
 
     private static void EnterTerminalLocked(string reason)

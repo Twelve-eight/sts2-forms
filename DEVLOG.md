@@ -179,3 +179,33 @@
 - 当前批 4 个原生 Codex 子代理的真实 `turn_context` 均为 `global:deepseek-v4.1-flash` / `xhigh`, `model_provider=gateway`, `thread_source=subagent`, `multi_agent_version=v1`, `spawn depth=1`.
 - 4 个 JSONL 中记录的函数调用只有 `exec_command`, `write_stdin` 和 1 次 `js` 工具调用; 未记录 `spawn_agent`, `create_thread`, `fork_thread`, `send_message_to_thread`, `handoff_thread` 或其它子代理/其它 harness 调用.
 - 用户请求中的细路由为 wb2api, 但安全 JSONL 元数据没有暴露 wb2api 字段; 因此本轮精确子路由按规则记为 Unknown, 不从请求文本冒充实际 provider. 证据: G:\omp works\.tmp\forms-independent-20261005\agent-route-r40-current.json.
+
+## 2026-10-06 r40 实机烟测(主会话)
+- 部署 r40 到 E:\Slay the Spire 2\mods\Forms(hash 与 r40 一致)。
+- 与 Spire1 1.2.3 同装:启动失败 DuplicateModelException POWER.SPIRE1-CELESTIAL_FORM_POWER(Spire1 与 Forms 重复注册 10 个保留 CustomID)。隔离回归未覆盖“Forms+已安装旧版 Spire1 含 Forms”组合。
+- 移走 Spire1 后可启动;日志 ERROR: FormStanceWatcherBridge.StartPumpLocked AddChild 父节点 busy(有延迟回退路径,需确认是否仍算错误)。
+- 未完成:三形态入口/图标/tooltip/首回合未手测;截图 .tmp\forms-next-20261006\shots\01-menu.png 未经视觉核对。
+- 事故:BaseLib 启动时重写共享 mod_configs\Spire1.cfg、IntentGraph2.cfg(11:11/11:12),事前未备份。
+- 测试副本已复原:Spire1 放回,Forms 移至 .tmp\forms-next-20261006\disabled-mods。
+- 子代理:当前会话无原生子代理工具,未派发。
+
+## 2026-10-06 r41 断点(主会话,12:15)
+- 路由: Codex 原生 multi_agent_v1, global:deepseek-v4.1-flash, 开发 xhigh / 审核 max。
+- 开发完成(未审核、未提交): CS1998(DemonFormPower.cs, Kepler)、pump 延迟挂载(FormStanceWatcherBridge.cs, Meitner)、Spire1 共存 fail-closed(新 FormSpire1CoexistenceGuard.cs + MainFile.cs + bridge 短路, Einstein)。报告 .tmp\forms-r41\agent-reports\*-dev.md。
+- 当前整体构建 0 警告 0 错误(.tmp\forms-r41\build)。
+- 审核: pump 审核 Volta 已派发但无报告落盘; coexist 审核派发连续失败(spawn_agent/wait_agent 返回 unsupported call)。按用户指令 deepseek 不可用即停。
+- 下一步: coexist/pump 审核(max) -> opus5.5 验收(先核实路由) -> 实机: Forms+Spire1 1.2.3 同装启动、pump 无 ERROR、三形态 UI -> r41 Beta。共享 mod_configs 需先备份(上次 BaseLib 重写 Spire1.cfg/IntentGraph2.cfg 事故)。
+
+## 2026-10-07 r41 实机启动(主会话)
+- pump 审核(Volta, dsv4.1f max): 通过, 3 条 P3 非阻断, 报告 .tmp\forms-r41\agent-reports\pump-review.md。
+- coexist 审核: spawn_agent 仍 unsupported, 未审。
+- 实机 E: (r41 dll): Forms+Spire1 1.2.3 同装 -> Forms fail-closed 警告, 移除 10 重复模型, 无 DuplicateModelException, 游戏启动。注意: Spire1 自带 Forms 仍打 "Spire1 Forms: Watcher bridge bound"(Spire1 内置版本接管)。
+- Forms 单装: Watcher bridge bound, 日志无 busy。
+- 环境已复原: Spire1 放回, Forms 移至 .tmp\forms-r41\disabled, mod_configs 已从备份恢复并哈希比对一致。
+- 未做: 三形态 UI 手测、opus5.5 验收、提交。
+
+## 2026-10-07 r41 收口
+- coexist 首审 需返工(P2-1 Failed Spire1 误判) -> 返工(Euler) -> 复审(Jason, dsv4.1f max) 通过, 残留 P3-A..E 见 .tmp\forms-r41\agent-reports\coexist-review2.md。P3-A: 部分碰撞时 Forms 余下类型注册但桥关闭, 属未来场景, 取舍: 接受并登记。
+- 实机 E: 同装 Spire1 1.2.3: 识别 10 碰撞 ID, 过滤警告只打一次, 无 DuplicateModelException; Forms 单装前次已证 bridge bound 无 busy。
+- 验收: opus 4.8 子代理空返回、用户告知不可用, 改为只用 deepseek, 本轮无独立验收。
+- 构建 0 警告 0 错误。三形态可见 UI 仍未手测。
