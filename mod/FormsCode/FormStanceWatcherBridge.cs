@@ -141,6 +141,7 @@ public static class FormStanceWatcherBridge
     {
         public WatcherContractException(string message) : base(message) { }
     }
+
     /// <summary>
     /// Called synchronously after ModelDb.Init, from the main-menu retry hook and from the
     /// main-thread pump. Idempotent: a successful bind is a no-op, a retryable failure is
@@ -186,9 +187,14 @@ public static class FormStanceWatcherBridge
             _state = BridgeState.Installing;
             Volatile.Write(ref _assemblyLoadPending, false);
             var specs = new List<PatchSpec>();
-            var harmony = new Harmony(HarmonyId);
+            Harmony? harmony = null;
             try
             {
+                // Constructed inside the try: anything thrown here used to escape TryBind with
+                // _state already at Installing, and Installing has no outgoing edge (TryBind and
+                // TryBindOnMainThreadEntry both early-return on it, and PumpTick stops the pump),
+                // so the bridge stayed non-terminal forever with a possibly empty UnavailableReason.
+                harmony = new Harmony(HarmonyId);
                 // Round3: a half-installed Forms owner must never publish a Bound bridge.
                 if (!MainFile.PatchesHealthy)
                     throw new WatcherContractException(
@@ -231,7 +237,8 @@ public static class FormStanceWatcherBridge
                 {
                     try
                     {
-                        harmony.Unpatch(target, HarmonyPatchType.All, HarmonyId);
+                        // Null only when `new Harmony(...)` itself threw; nothing was patched then.
+                        harmony?.Unpatch(target, HarmonyPatchType.All, HarmonyId);
                         if (Harmony.GetPatchInfo(target)?.Owners.Contains(HarmonyId) == true)
                             rollbackFailures.Add(Describe(target) + ": owner still present");
                     }
@@ -849,7 +856,9 @@ public static class FormStanceWatcherBridge
         Type calm = RequireMarker(assembly, "WatcherMod.Calm");
         Type wrath = RequireMarker(assembly, "WatcherMod.Wrath");
         Type divinity = RequireMarker(assembly, "WatcherMod.Divinity");
-        Type helper = assembly.GetType("WatcherMod.WatcherCombatHelper", throwOnError: true)!;
+        Type? helper = assembly.GetType("WatcherMod.WatcherCombatHelper", throwOnError: false);
+        if (helper == null)
+            throw new WatcherContractException("WatcherCombatHelper is missing from the Watcher assembly");
         if (!helper.IsAbstract || !helper.IsSealed)
             throw new WatcherContractException("WatcherCombatHelper is no longer a static class");
 
@@ -909,7 +918,7 @@ public static class FormStanceWatcherBridge
         })
         {
             if (!ModelDb.Contains(model))
-                throw new InvalidOperationException("Required form model missing after ModelDb.Init: " + model.FullName);
+                throw new WatcherContractException("Required form model missing after ModelDb.Init: " + model.FullName);
         }
         return new Binding
         {
@@ -930,7 +939,13 @@ public static class FormStanceWatcherBridge
 
     private static Type RequireMarker(Assembly assembly, string name)
     {
-        Type type = assembly.GetType(name, throwOnError: true)!;
+        // throwOnError: false so a missing marker surfaces as our own contract exception rather
+        // than a TypeLoadException. TryBind classifies only WatcherContractException as terminal
+        // (DEVELOP.md:40-41), so a framework exception here would be retried forever and Terminal
+        // cleanup would never run.
+        Type? type = assembly.GetType(name, throwOnError: false);
+        if (type == null)
+            throw new WatcherContractException(name + " is missing from the Watcher assembly");
         if (!type.IsSealed || type.IsAbstract || !typeof(PowerModel).IsAssignableFrom(type))
             throw new WatcherContractException(name + " is no longer a sealed PowerModel");
         return type;
@@ -957,7 +972,7 @@ public static class FormStanceWatcherBridge
 
     private static string Describe(MethodInfo method) => method.DeclaringType?.FullName + "." + method.Name;
     private static MethodInfo Hook(string name) => typeof(FormStanceWatcherBridge).GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic)
-        ?? throw new MissingMethodException(typeof(FormStanceWatcherBridge).FullName, name);
+        ?? throw new WatcherContractException("Forms own hook " + typeof(FormStanceWatcherBridge).FullName + "." + name + " is missing");
     private static HarmonyMethod? ToPatch(string? name) => name == null ? null : new HarmonyMethod(Hook(name));
 
     private static void VerifyInstalled(PatchSpec spec)
@@ -1172,7 +1187,7 @@ public static class FormStanceWatcherBridge
     private static MethodInfo GainEnergyMethod => RequireMethod(typeof(PlayerCmd), nameof(PlayerCmd.GainEnergy), true,
         typeof(Task), typeof(decimal), typeof(Player));
     private static MethodInfo RemovePowerMethod => typeof(PowerCmd).GetMethod(nameof(PowerCmd.Remove), new[] { typeof(PowerModel) })
-        ?? throw new MissingMethodException("PowerCmd.Remove(PowerModel)");
+        ?? throw new WatcherContractException("PowerCmd.Remove(PowerModel) is missing from the engine");
 
     private static int ValidateDivinityEnergySite(IReadOnlyList<CodeInstruction> instructions)
     {
