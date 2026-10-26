@@ -209,3 +209,162 @@
 - 实机 E: 同装 Spire1 1.2.3: 识别 10 碰撞 ID, 过滤警告只打一次, 无 DuplicateModelException; Forms 单装前次已证 bridge bound 无 busy。
 - 验收: opus 4.8 子代理空返回、用户告知不可用, 改为只用 deepseek, 本轮无独立验收。
 - 构建 0 警告 0 错误。三形态可见 UI 仍未手测。
+
+## 2026-10-26 静态复核: 9c3550d 补记、生命周期白名单收敛、实机清单
+
+只读静态工作: 本段没有构建、没有启动游戏、没有部署、没有 git commit/push. 写集只有本仓
+`mod/FormsCode/FormStanceWatcherBridge.cs`、`DEVELOP.md`、`DEVLOG.md`.
+
+### 9c3550d 补记 (2026-10-19 提交, 此前 DEVLOG 无对应段落)
+
+- 范围: 仅 `mod/FormsCode/FormStanceWatcherBridge.cs`, +22/-7. 所有改动都在"确定性失败是否收敛到 `Terminal`"这一面.
+- 逐点:
+  1. `RequireMarker` 由 `assembly.GetType(name, throwOnError: true)` 改为 `false` + 空则抛 `WatcherContractException`
+     (原缺失 marker 以 `TypeLoadException` 逃逸). 同批 `WatcherCombatHelper` 查找同样改 `throwOnError: false`.
+  2. `ModelDb.Contains` 缺模型由 `InvalidOperationException` 改 `WatcherContractException`.
+  3. `Hook()` 自身 patch 方法缺失由 `MissingMethodException` 改 `WatcherContractException`; `PowerCmd.Remove` getter 同样.
+  4. `new Harmony(HarmonyId)` 移入安装 try; 回滚改 `harmony?.Unpatch(...)` (构造本身抛出时未打任何补丁).
+- 提交时的根因判断: 原 `TryBind` 只把 `WatcherContractException` 判为 terminal, 于是上述 framework 异常每 120 帧永久
+  重试, 且 `EnterTerminalLocked` (含 `Spire1StanceNotification.Reset()`) 永不执行; 第 4 点则会更糟 - 异常发生在 try
+  之外, `_state` 被钉在 `Installing`, 而 `Installing` 在状态机里没有出边 (TryBind/TryBindOnMainThreadEntry 都早返回,
+  PumpTick 的"既非 Retryable 也非 Bound"分支会停 pump), 桥永久既非 Bound 也非 Terminal, `UnavailableReason` 可能仍是空串.
+- 对照 `DEVELOP.md` §5 逐条核对结论: 上述四点方向正确且与契约一致 (确定性签名不兼容 -> Terminal; 不允许半挂补丁重试;
+  Terminal 统一清理). 但契约本身还有两处与现实不符/未覆盖, 见下节修改 1 与 6.
+
+### 本轮修改 (仅为修契约违反, 未新增功能)
+
+1. **分类改为白名单** (`TryBind`): 新增 `WatcherRetryableException`, 只有 "Watcher assembly not loaded yet" 用它;
+   `bool terminal = error is not WatcherRetryableException`. 原因: 9c3550d 之后仍有同类漏洞 - 安装 try 内还会以
+   framework 异常形式抛出确定性失败: `Harmony.Patch` 的 `HarmonyException`, `PatchProcessor.GetOriginalInstructions`,
+   `FormStanceInstructionLookup.IndexOfReference` ("Validated IL instruction disappeared"), 以及
+   `typeof(PowerModel).GetProperty(...)!` 这类 null-forgiving 引擎查找. 黑名单分类让它们继续永久重试.
+2. `FormStanceInstructionLookup.IndexOfReference` 改抛 `FormStanceWatcherBridge.WatcherContractException`
+   (为此把该类型由 private 提到 internal); 语义上它就是"预检 IL 与 transpiler 输入不一致", 属契约失败.
+3. 新增 `RequirePropertyGetter(Type, string)`, 替换 `ValidateDivinityEnergySite` 里两处 null-forgiving 的
+   `PowerModel.Owner` / `Creature.Player` getter 查找: 缺失时给明确契约异常而不是 `NullReferenceException`.
+4. `EnterCoexistenceTerminalLocked` 由只挡 `Terminal` 改为挡 `Terminal or ShuttingDown`: `ShuttingDown` 与 `Terminal`
+   是两个独立汇点, Shutdown 之后落地的主线程入口不得把已发布状态改写回 Terminal (r41 复审 P3-2 已把它记为观察项).
+5. `RequireMarker` 里引用 `DEVELOP.md:40-41` 的注释随分类改动同步 (旧注释会误导下一位维护者).
+6. `DEVELOP.md` §5 修订: (1) "ModelDb 未就绪 -> Retryable" 删掉并给出反证 - `ModelDb.Init` 在
+   `OneTimeInitialization.ExecuteEssential` (`MegaCrit.Sts2.Core.Helpers/OneTimeInitialization.cs:81`) 内执行, 调用点
+   `MegaCrit.Sts2.Core.Nodes/NGame.cs:660-661`, 主菜单在其后 (`NGame.cs:710`), 因此三个绑定入口都不可能在 ModelDb
+   就绪前运行, 缺模型是确定性失败; (2) 补"白名单分类"条目; (3) 慢节奏 re-arm 的理由改为"订阅建立前已发生的 Watcher 加载"
+   (迟到的 ModelDb marker 不再是可重试条件); (4) 新增 §8b 登记 r41 复审 P3-A..E.
+
+### 前段未结项 (DEVLOG:163-176 / :205 / :211) 的静态结论
+
+- `:165` r37 计划 (删除 runtime-safety 里三处覆盖 wrapper 的赋值, 重建载体后复跑): **源码侧已闭合**.
+  `tests/FormsNativeSmoke/RuntimeSafetySmokeRunner.cs:390,403,415` 现在是 `result["...Probe"] = RuntimeSafetyProbeJson(...)`,
+  `RuntimeSafetyProbeJson` (:878) 返回 `command/before/evidence/after/afterPending`, `RuntimeSafetyFinalizeProbe`
+  (:891) 与 `RuntimeSafetyEvaluateProbe` (:912) 在同一字典上补 `after/stateUnchanged/markerPreserved/passed`,
+  不再覆盖 - r36 的 "Missing evidence property command" 形状已消除. 仍需实机复跑 (见清单 S7), 未实机前不判 PASS.
+- `:176` "当前仍未验证可见 UI / 手动入口 / 完整长战斗 / 跨进程读档 / 重连 / 多人 / 性能 / 平衡 / 真实程序集热替换":
+  静态只能推进"手动入口"与"图标/tooltip 接线"两项 - `CustomModifiersPostfix` 仅在 `IsAvailable` 时把
+  `ModelDb.Modifier<FormStanceModifier>()` 加进自定义对局列表 (`FormStanceWatcherBridge.cs:1188`), 图标
+  `res://Forms/images/powers/{calm,wrath,divinity}_power.png` 与 `big/` 由 `WatcherFormStancePower`
+  (`:46-47`) 与 `FormStanceModifier:30` 接线, 文案 key 为 9 个 `SPIRE1-*` power + `SPIRE1-FORM_STANCE_MODIFIER`.
+  其余各项本轮不动, 保持未知.
+- `:205` / `:211` "未做: 三形态 UI 手测 / 提交": "提交" 已由 `f5120f3` (2026-10-07) 完成; "三形态可见 UI 手测" 转成
+  下面 Deliverable B 的 S1-S3; "opus5.5 验收" 未发生, 保持未结 (与代码无关).
+
+### 证据路径复查 (静态)
+
+- `.tmp/forms-independent-20261005` (r40 全部 native 证据目录 + `Forms-Beta-20261005-r40.zip`) 在本机**已不存在**:
+  直接读该目录返回 not found. 因此本文件 :170-176 的 r40 绝对路径不可再复核, 只能按历史记录引用, 不得当作当前
+  或新字节证据; 也不要再引其中的 SHA256 当"当前工件".
+- `.tmp/forms-r41` 仍在, 其中有 `Forms-Beta-20261007-r41.zip` (235.5KB) 与解包目录 (`Forms.dll` 134.0KB,
+  `Forms.pck` 193.8KB). 它的构建时点早于 `9c3550d` (2026-10-19); 是否含该提交的修复未核验, 且明确不含本轮
+  白名单修改, 所以它不是可发布候选 - 任何交付都必须用本轮新构建重出.
+
+### Deliverable B: 实机烟测清单 (主会话执行)
+
+前置 (每次执行都做):
+- 只在测试副本上做: 首选 `G:\omp works\Sts\_runtime\sts2-test-client-B` (G: 内, 现装 Watcher 0.10.2 + BaseLib v3.4.7).
+  备选 `E:\sts2smokeB`. 不用 `E:\Slay the Spire 2` (主部署副本还装着 Spire1 1.2.3 与 30+ 其它 mod) 与
+  `G:\steam\steamapps\common\Slay the Spire 2` (用户游玩副本, 禁写).
+- 需要的 mod: `BaseLib` (>= 3.4.5, 副本已有), `Watcher` (副本已有), `Forms` (本仓**重新构建**后部署
+  `mods\Forms\{Forms.dll,Forms.pck,Forms.json}`; 本段改了 bridge, r40 旧字节不算).
+- 必须先移走 `mods\Spire1` (1.2.3 内含同名 10 个 `SPIRE1-*` 模型): 移到副本根与 `mods\` 同级的 `mods_disabled\Spire1`.
+  引擎只扫 `<exe 目录>\mods`、`<exe 目录>\mods_STEAMTEST` 与工坊订阅目录, 不扫 `mods_disabled/`
+  (knowledge `sts2/systems/mod-loading.md` §1.1).
+- shared `mod_configs` 先备份 (BaseLib 启动会重写), 结束后还原并比对哈希. 退出游戏只允许按路径过滤的
+  `G:\omp works\.tmp\kill-test-game.ps1`, 禁止按镜像名 kill.
+- 日志: 启动加 `--log-file "G:\omp works\.tmp\forms-live-20261026\<step>.log"` (Godot 支持 `--log-file <file>`);
+  没加时的默认位置是共享 AppData `G:\appdata\C-Users-o_Obl\Roaming\SlayTheSpire2\logs\godot.log`, 并按启动时间轮转出
+  `godot<timestamp>.log`, 用时间戳对本次运行.
+- 每步基线: `release_info.json at: G:\omp works\Sts\_runtime\sts2-test-client-B` 与 `Loaded [0-9]+ mods` 必须命中,
+  否则整轮结果作废 (证明跑的是哪个副本).
+
+S1 绑定与入口 (图标/tooltip 的可达性)
+- 动作: 启动到主菜单 -> 新游戏 -> 自定义对局 -> 看 modifier 列表.
+- 观测: 日志 grep `Forms: Watcher bridge bound; custom-run modifier available`; 反向 grep
+  `\[Forms\] fail-closed: legacy Spire1 form models are present` 必须**无**命中; 截图 modifier 列表.
+- 期望/判据: 列表出现 "姿态形态" (`SPIRE1-FORM_STANCE_MODIFIER.title`, 图标 divinity_power.png), 其 tooltip 为
+  zhs 文案 "仅本次自定义对局启用形态姿态. Watcher的平静对应虚空与群蛇...". 通过 = 绑定行 + 项在 + fail-closed 行不存在.
+- 反向判据: 若 Watcher 在场却**没有**该 modifier 项, 或出现 `Forms: bridge retryable` /
+  `Forms: bridge terminal`, S1 判失败并保留日志.
+
+S2 平静/愤怒 (Calm/Wrath) 与图标、tooltip、首回合数值
+- 动作: 选观者 + 姿态形态 modifier 开局, 进第一场战斗; 打出进入平静的牌 (原版观者 Tranquility 类), 再打出进入愤怒的
+  牌 (Crescendo 类). 每个形态都悬停看一下 power. 卡名以该 mod 实际卡池为准 (pck 未解, 未静态核对).
+- 观测: 两张截图 (力量 tooltip 数值; power 图标 + tooltip), 日志 grep `ERROR` 应无 Forms 相关输出; 反向 grep
+  `deferred main-thread pump attach was rejected` 与 `main-thread pump unavailable \(no scene tree yet\)`
+  (r41 延迟挂载修复后应无).
+- 期望/判据: 平静 -> 出现 "虚空与群蛇形态" (`SPIRE1-VOID_SERPENT_STANCE_POWER`); 愤怒 -> "恶魔与死神形态"
+  (`SPIRE1-DEMON_REAPER_STANCE_POWER`), 且力量 = n*(n+1)/2, 首回合 n=1 -> 力量 1
+  (`DemonFormPower.cs:95-97`, 引擎 `CombatState.RoundNumber`); 第 2 回合变 3 (增量 2); 敌人攻击额外 +n
+  (`DemonFormPower.cs:272`). 图标必须来自 `res://Forms/images/powers/`, 不是缺图占位.
+- 通过 = 两次截图形态名/描述与 zhs 文案逐字一致 + 力量 1 -> 3 + 无 Forms ERROR.
+- 收尾: 这一局必须**存档退出** (主菜单退出即可), 因为 S4/S5 要续跑这条已选形态姿态的局; 没有存档则 S4/S5 无法执行.
+
+S3 神格 (Divinity) 首回合资源与退出时机
+- 动作: 同一局里用该 Watcher mod 提供的神格入口 (原版观者 Mantra 满 10 进入神格) 进入神格.
+- 观测: 截图进入前后能量/手牌数; 截图下一回合开始时神格已消失.
+- 期望/判据: 出现 "回响与天人形态" (`SPIRE1-ECHO_CELESTIAL_STANCE_POWER`); 立即 +max(轮数,3) 能量并抽同数量牌
+  (`CelestialFormPower.cs:52-55`); 在**下一个自己回合开始**时经姿态通知退出, 不是本回合结束 (zhs 文案同句).
+- 未静态核对的点: Watcher 0.10.2 的卡池/入口卡名在 pck 内, 本轮没有解开核对; 若该角色没有可达的神格入口,
+  本步记 [U] (blocked), 不得记 PASS.
+
+S4 Watcher 移除后的 fail-closed 文案与拒绝
+- 动作: 退游戏 -> `mods\Watcher` 移到 `mods_disabled\Watcher` -> 重启动 -> 续跑 S2 那条带姿态形态的存档
+  (没有 Watcher 时自定义对局**不会**再提供该 modifier, 所以只能用已有存档).
+- 观测: grep `Forms: bridge retryable` (状态) 与 `Forms unavailable: restart game process. UnavailableReason:`
+  (异常文案, `FormStanceMode.Unavailable()`), 以及自定义对局列表截图 (此时不应再有 "姿态形态" 项, 因为
+  `CustomModifiersPostfix` 只在 `IsAvailable` 时添加).
+- 期望/判据: 拒绝文案含 `UnavailableReason: Watcher 兼容桥尚未绑定`. 若局能载入并进战斗, 打一张真实牌必须被
+  `PlayCardAction` 前缀拒绝且**能量不下降 / HP 不变 / 敌人 HP 不变 / 原生 marker 不被移除**; 若在载入阶段
+  (`AfterRunLoaded`/`BeforeCombatStart`) 就已抛出, 记下该文案, 打牌子步记 [U] (局进不去, 不是 Forms 通过).
+  通过 = 明确拒绝文案 + 四类状态零变化; 失败 = 静默回退成原生姿态语义.
+
+S5 Terminal 拒绝 (玩家侧可构造的那条)
+- 动作: 恢复 Watcher 后, 复制 `mods\Watcher\Watcher.dll` 到 `mods\WatcherDup\WatcherDup.dll` 并写同目录
+  `WatcherDup.json` (`{"id":"WatcherDup","has_dll":true,"version":"0.10.2","min_game_version":"0.111.0"}`),
+  启动 -> 续跑 S2 那条存档 -> 若局能进战斗就打一张牌.
+- 观测: 期望日志 `Forms: bridge terminal; Expected one loaded Watcher assembly, found 2`
+  (`FormStanceWatcherBridge.cs:870-871` + 终态日志 `:861`), 随后拒绝文案
+  `UnavailableReason: Expected one loaded Watcher assembly, found 2`; 截图能量/HP 未变.
+- 判据: 必须先看到 `bridge terminal` 再有拒绝 (拒绝可能落在载入阶段, 那时打牌子步记 [U]); 若启动阶段先出现
+  `DuplicateModelException` 而 Forms 从未绑过, 本步记 [U] (被同名模型重复注册挡住, 不是 Forms 结论).
+  恢复时删除 `mods\WatcherDup`.
+- 说明: `Bound` 之后才发生的同名程序集晚加载 (identity changed 那条 Terminal) 玩家侧无法构造, 只由下面的隔离 harness 覆盖.
+
+S6 Shutdown 拒绝 (只能由 harness 覆盖)
+- 动作: 不在玩家侧构造. 用 `tests/FormsNativeSmoke` 的 `--forms-binding-loss=shutdown` 与 `=terminal` 两个场景各起
+  独立进程 (README:20-23), 生产 `MainFile.Shutdown()` 与同名 Watcher 副本由它驱动.
+- 观测: 场景 JSON 的 `safetyPassed`/`exitCode`, 及日志 `Forms unavailable: restart game process` 与
+  `UnavailableReason: Forms bridge shut down; restart the game process` (`FormStanceWatcherBridge.cs:352`).
+- 判据: 两个真实 CardModel 动作各被拒 + `actualCardHistory` 前后相等 + 无能量/HP/block/power/rawMarker 变化.
+  本段改了 bridge 分类, 必须用**新构建**复跑, r40 的 shutdown/terminal 证据对新字节无效.
+
+S7 r37/r36 那面 (runtime-safety 证据形状)
+- 动作: `--forms-runtime-safety` 与 `--forms-runtime-unselected` 各起独立进程.
+- 观测: 报告 JSON 里每个 probe 必须同时有 `command`/`evidence`/`after`/`stateUnchanged`/`markerPreserved`/`passed`,
+  不能只剩四个键.
+- 判据: 形状完整且三命令 settled + 明确拒绝; 任一键缺失即判失败 (r36 的原始失败形状).
+
+### 本轮明确未做
+
+- 未构建, 未启动游戏, 未部署, 未写 Steam / 共享 `mod_configs` / `mods_disabled` 之外任何目录, 未 commit.
+- 上面 6 条源码改动只有静态证据; 新字节必须重建后由主会话按 S1-S7 复测. 未通过前不生成新 Beta, 也不把 r40 旧
+  shutdown/terminal/runtime-safety 证据转授予新字节.
+- 未解 Watcher 0.10.2 的 pck 卡池, 神格入口卡名仍是未知 (S3 因此允许 [U]).

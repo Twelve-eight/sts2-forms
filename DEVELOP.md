@@ -49,8 +49,12 @@ sts2-forms/
 状态机: `Unbound -> Retryable -> Installing -> Bound`, 另有 `Terminal` 与 `ShuttingDown`.
 
 - `IsAvailable` 仅在 `Bound` 为 true.
-- Watcher 未加载 / ModelDb 未就绪 -> `Retryable`, 由 AssemblyLoad 通知唤醒.
-- AssemblyLoad 回调**只**设置 pending 标志与单调 epoch, 不触碰 Godot/Harmony; 真正绑定在已知主线程入口:
+- Watcher 未加载是**唯一**可重试条件 -> `Retryable`, 由 AssemblyLoad 通知唤醒. "ModelDb 未就绪" 不是
+  绑定入口的可变条件: `ModelDb.Init` 在 `NGame.GameStartup` 的 `OneTimeInitialization.ExecuteEssential` 内执行
+  (`MegaCrit.Sts2.Core.Helpers/OneTimeInitialization.cs:81`, 调用点 `MegaCrit.Sts2.Core.Nodes/NGame.cs:660-661`),
+  主菜单在其之后才创建 (`NGame.cs:710`), 因此三个绑定入口都不会在 ModelDb 就绪前运行; 缺少必需 model 属
+  确定性失败 -> `Terminal`.
+- AssemblyLoad 回调**只**写 pending 标志、单调 epoch 与非空 `UnavailableReason`, 不触碰 Godot/Harmony; 真正绑定在已知主线程入口:
   `FormStanceModePatch` (ModelDb.Init postfix), `FormStanceMainMenuRetryPatch` (NMainMenu._Ready postfix),
   以及菜单已 ready 后持续消费的 `FormStanceBridgePump` (Godot 主线程帧 pump).
 - 帧 pump 在 `Retryable` 与 `Bound` 期间存活, 每帧 O(1):
@@ -58,9 +62,13 @@ sts2-forms/
     不做每帧 AppDomain 全扫描. 绑定成功时不再停 pump, 以免晚到的 AssemblyLoad 通知无人消费.
   - `Retryable`: 只有 AssemblyLoad 通知 (或首次尝试) 才进入有界重试突发 (最多 `PumpMaxAttempts` 次,
     每 `PumpSkipFrames` 帧一次); 突发耗尽后按慢节奏 (`PumpIdleRearmFrames`) 单次重试, 以覆盖
-    "延迟可用的 ModelDb marker" (不把一次 Ready 当持续唤醒保证).
-  - 无工作线程 Godot; AssemblyLoad 回调只置 pending/epoch.
-- 确定性签名不兼容 -> `Terminal`; 部分回滚失败同样收敛为 `Terminal` (不允许带半挂补丁重试).
+    "订阅建立前已发生的 Watcher 加载" (迟到的 ModelDb marker 不再是可重试条件; 不把一次 Ready 当持续唤醒保证).
+  - 无工作线程 Godot; AssemblyLoad 回调只置 pending/epoch 与理由字符串.
+- 安装块 (`_state = Installing` 之后的 try) 的异常分类是**白名单**: 只有 `WatcherRetryableException`
+  ("Watcher assembly not loaded yet") 回到 `Retryable`; 其余一切逃逸异常 - 契约不匹配、`Harmony.Patch`
+  失败、引擎反射/IL 站点校验失败、transpiler 输入不一致 - 一律 `Terminal` (fail closed, 要求重启进程).
+  理由: 这些失败对当前进程映像都是确定性的, 按黑名单放行会让它们每 120 帧永久重试, 且永远不执行
+  `EnterTerminalLocked` 的清理; 确定性签名不兼容与部分回滚失败同样收敛为 `Terminal` (不允许带半挂补丁重试).
 - `MainFile` 自身 Harmony patch 必须全部成功才 `PatchesHealthy`; 部分失败回滚本 owner 并调用
   `MarkOwnerPatchesFailed` 进入 `Terminal`, 桥绝不发布 `Bound`.
 - `Shutdown()` 先发布 `ShuttingDown` (使在途 async 回调立即停手), 停 pump, 再撤本 owner 的 patch,
@@ -130,6 +138,20 @@ Forms 可选探测 `Spire1.Spire1Code.Interop.FormsCompatibilityEntryPoint.Dispa
 - 新 Forms PCK 视觉资源在实际 UI 中显示.
 
 以上均未实机验证; 本轮不构建, 不测试.
+
+### 8b. Spire1 共存 guard 的登记取舍 (r41 复审 P3-A..E)
+
+来源: `G:\omp works\.tmp\forms-r41\agent-reports\coexist-review2.md` (复审结论 PASS, 留存五项 P3). 均不阻断
+当前 Spire1 1.2.3 完整布局, 登记为已知边界:
+
+- P3-A 部分碰撞: 只有实际碰撞的 Forms 类型被过滤, 但 `MainFile.Initialize` 命中即整段 return, 所以未碰撞的
+  Forms 类型仍注册而桥恒不可用. 取舍: **接受** - 这些模型的入口经 `FormStanceMode.RequireAvailable()` 显式抛
+  "Forms unavailable: ...", 用显式失败替代旧档静默降级; 不为了"半可用"再引入第二套可用性判据.
+- P3-B ID 规则: guard 的反射/metadata 路径只按 `[CustomID]` 或根命名空间 + `Slugify` 计算, 不校验
+  `ICustomModel`/`AbstractModel` 继承. 方向是**误报**(过度过滤), 不是漏报.
+- P3-C 扫描面: 已确认 Spire1 载体后, 任一无关 Loaded mod 程序集反射失败都会全量 fail-closed. 方向同为保守.
+- P3-D 单侧漏检: Spire1 若改 `manifest.id` 且 Forms 先加载, guard 不预测其 DLL; Spire1-first 由全量扫描覆盖.
+- P3-E 嵌套类型: metadata 路径的 `TypeDef.Namespace` 对嵌套类型为空, 与反射语义不同; 当前 10 个类型均为顶层.
 
 
 ## 2026-10-05 持续战中保护增量契约 (待实现/待验收)

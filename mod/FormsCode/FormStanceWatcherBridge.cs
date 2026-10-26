@@ -21,7 +21,7 @@ using MegaCrit.Sts2.Core.ValueProps;
 namespace Forms.FormsCode;
 
 /// <summary>
-/// Optional reflection-only bridge for Watcher 0.9.28. All targets are checked before installation,
+/// Optional reflection-only bridge for a compatible Watcher mod. All targets are checked before installation,
 /// and only this Harmony owner's patches are removed if any target fails. No Watcher AssemblyRef.
 ///
 /// Lifecycle (contract section 3): Unbound -> Retryable -> Installing -> Bound, with Terminal for a
@@ -136,10 +136,22 @@ public static class FormStanceWatcherBridge
         public required Func<Player, Func<PlayerChoiceContext, Task>, Task> RunWithHookContext { get; init; }
     }
 
-    /// <summary>A deterministic contract/identity mismatch. Enters Terminal instead of Retryable.</summary>
-    private sealed class WatcherContractException : Exception
+    /// <summary>A deterministic contract/identity mismatch. Always converges to Terminal.</summary>
+    internal sealed class WatcherContractException : Exception
     {
         public WatcherContractException(string message) : base(message) { }
+    }
+
+    /// <summary>
+    /// The only retryable bind failure: the Watcher assembly is not loaded yet. Classification in
+    /// <see cref="TryBind"/> is allow-list based, so every other escaping exception - contract
+    /// mismatches, Harmony patch failures, engine lookup failures, transpiler site mismatches - is
+    /// deterministic for this process image and converges to Terminal instead of being retried
+    /// forever without ever running the Terminal cleanup.
+    /// </summary>
+    private sealed class WatcherRetryableException : Exception
+    {
+        public WatcherRetryableException(string message) : base(message) { }
     }
 
     /// <summary>
@@ -248,7 +260,11 @@ public static class FormStanceWatcherBridge
                     }
                 }
 
-                bool terminal = error is WatcherContractException;
+                // Allow-list classification: only "Watcher assembly not loaded yet" is retryable.
+                // Every other failure that escapes the install block is deterministic for this
+                // process image, so it converges to Terminal (fail closed, restart required)
+                // instead of retrying forever and never running the Terminal cleanup.
+                bool terminal = error is not WatcherRetryableException;
                 string reason = error.Message;
                 if (rollbackFailures.Count != 0)
                 {
@@ -805,7 +821,9 @@ public static class FormStanceWatcherBridge
 
     private static void EnterCoexistenceTerminalLocked()
     {
-        if (_state == BridgeState.Terminal)
+        // Terminal and ShuttingDown are both sinks of the documented state machine. A main-thread
+        // entry that lands after Shutdown must not move the published state back into Terminal.
+        if (_state is BridgeState.Terminal or BridgeState.ShuttingDown)
             return;
         EnterTerminalLocked("Forms disabled: an enumerable Spire1 form model collides with Forms; "
             + "Forms does not register the colliding models or install patches in this configuration");
@@ -848,7 +866,7 @@ public static class FormStanceWatcherBridge
         Assembly[] matches = AppDomain.CurrentDomain.GetAssemblies()
             .Where(assembly => assembly.GetName().Name == WatcherAssemblyName).ToArray();
         if (matches.Length == 0)
-            throw new InvalidOperationException("Watcher assembly not loaded yet");
+            throw new WatcherRetryableException("Watcher assembly not loaded yet");
         if (matches.Length != 1)
             throw new WatcherContractException("Expected one loaded Watcher assembly, found " + matches.Length);
         Assembly assembly = matches[0];
@@ -940,9 +958,9 @@ public static class FormStanceWatcherBridge
     private static Type RequireMarker(Assembly assembly, string name)
     {
         // throwOnError: false so a missing marker surfaces as our own contract exception rather
-        // than a TypeLoadException. TryBind classifies only WatcherContractException as terminal
-        // (DEVELOP.md:40-41), so a framework exception here would be retried forever and Terminal
-        // cleanup would never run.
+        // than a TypeLoadException. Contract failures and every other escaping exception are
+        // deterministic for this process image, so TryBind converges them to Terminal
+        // (DEVELOP.md section 5); only "Watcher assembly not loaded yet" is retried.
         Type? type = assembly.GetType(name, throwOnError: false);
         if (type == null)
             throw new WatcherContractException(name + " is missing from the Watcher assembly");
@@ -960,6 +978,10 @@ public static class FormStanceWatcherBridge
             throw new WatcherContractException(type.FullName + "." + name + " signature changed");
         return methods[0];
     }
+
+    private static MethodInfo RequirePropertyGetter(Type type, string name)
+        => type.GetProperty(name)?.GetMethod
+            ?? throw new WatcherContractException(type.FullName + "." + name + " getter is missing from the engine");
 
     private static MethodInfo RequireMoveNext(MethodInfo asyncMethod)
     {
@@ -1200,8 +1222,8 @@ public static class FormStanceWatcherBridge
         if (gainSites.Length != 1 || !Calls(body[gainSites[0]], gain))
             throw new WatcherContractException("Divinity.AfterApplied must contain exactly one PlayerCmd.GainEnergy(decimal, Player) call");
         int site = gainSites[0];
-        MethodInfo ownerGetter = typeof(PowerModel).GetProperty(nameof(PowerModel.Owner))!.GetMethod!;
-        MethodInfo playerGetter = typeof(Creature).GetProperty(nameof(Creature.Player))!.GetMethod!;
+        MethodInfo ownerGetter = RequirePropertyGetter(typeof(PowerModel), nameof(PowerModel.Owner));
+        MethodInfo playerGetter = RequirePropertyGetter(typeof(Creature), nameof(Creature.Player));
         if (site < 5 || !Calls(body[site - 1], playerGetter) || !Calls(body[site - 2], ownerGetter))
             throw new WatcherContractException("Divinity entry energy recipient is no longer this.Owner.Player");
         int load = site - 3;
@@ -1315,7 +1337,8 @@ internal static class FormStanceInstructionLookup
         for (int i = 0; i < instructions.Count; i++)
             if (ReferenceEquals(instructions[i], target))
                 return i;
-        throw new InvalidOperationException("Validated IL instruction disappeared");
+        throw new FormStanceWatcherBridge.WatcherContractException(
+            "Validated IL instruction disappeared from the transpiler input");
     }
 }
 
