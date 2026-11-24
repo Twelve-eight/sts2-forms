@@ -1,6 +1,6 @@
 # Runtime Safety Smoke (TEST ONLY)
 
-新增入口, 只由 hub 显式传参启动. 未传参时无动作. 本轮只做静态实现, 不构建, 不运行.
+测试专用入口，只由显式参数启动，未传参时无动作。v0.113 当前载体已隔离构建；本文件描述的 Godot 场景仍未在本轮运行。
 
 ## Switches
 
@@ -13,7 +13,7 @@
 ## Shared real setup
 
 - 等 `NGame.GameStartupComplete` 真实完成; `ModelDb` 就绪后查找真实 `WatcherMod.Watcher`.
-- `shouldSave: false`, 固定 `FixedSeed`, `GameMode.Custom`, `ascensionLevel: 0`.
+- `shouldSave: false`, 固定 `FixedSeed`, `GameMode.Standard` 加 `isCustomGame:true`, `ascensionLevel: 0`；显式创建 Player，保留原解锁状态与单人 id。
 - 进入真实 `MegaCrit.Sts2.Core.Models.Encounters.CubexConstructNormal` encounter
   (`RunManager.EnterRoomDebug(..., showTransition: false)`), 等 `CombatManager.IsInProgress`
   与 `PlayerTurnPhase.Play`.
@@ -25,28 +25,19 @@
 
 ## Scenario A: `--forms-runtime-safety`
 
-1. 记录 `Forms.FormStanceSafety` 在真实目标 `PowerCmd.Remove(PowerModel)` 上的 Harmony 元数据:
-   owner / prefix 数量 / prefix 类型与方法名 / Remove 方法身份; 并记录同一 owner 在
-   `MegaCrit.Sts2.Core.GameActions.PlayCardAction.ExecuteAction()` (`protected override Task`,
-   0 参数) 上的独立 Play prefix 元数据. 两份元数据都必须精确证明
-   `owner=Forms.FormStanceSafety`, `prefixCount=1`, 类型为
-   `Forms.FormsCode.FormStanceSafetyGuard`, 方法名分别为 `RemovePrefix` 与 `PlayPrefix`.
-   before owner 计数只要求 `Forms` / `Forms.FormStanceMode.Watcher` 真实非负并证明当前 Bound
-   状态健康; selected 场景要求两旧 owner 均大于 0, 不硬编码任何真实计数. Safety owner
-   总数按双 prefix 契约为 2.
-2. before 采样后真实重复一次 `Forms.FormsCode.MainFile.Initialize()`, 再采样 Play prefix,
-   证明重复初始化不叠加 (仍每 target 恰好 1, 方法身份稳定). 随后真实调用生产
-   `Forms.FormsCode.MainFile.Shutdown()`, 等 bridge 不可用; 再记录 Remove 与 Play 元数据.
-   期望两个旧 owner (`Forms`, `Forms.FormStanceMode.Watcher`) 在 Shutdown 后严格归零,
-   Safety owner 仍为 2, Remove/Play 方法身份在 before / afterReinit / afterShutdown 稳定.
-   这些实证全部参与 `passed`; Shutdown 后采样不得沿用失效前计数.
+1. 记录 `Forms.FormStanceSafety` 的三个真实 Harmony 目标：`PowerCmd.Remove(PowerModel)`、`PlayCardAction.ExecuteAction()` 与 `CardCmd.AutoPlay(PlayerChoiceContext,CardModel,Creature,AutoPlayType,bool,bool)`。
+   每目标必须恰好一个 prefix，owner、声明类型 `Forms.FormsCode.FormStanceSafetyGuard`、目标签名及对应 `RemovePrefix` / `PlayPrefix` / `AutoPlayPrefix` 成对匹配，不能仅独立比较名称集合。
+   selected 场景两普通 owner 均大于 0，Safety owner 精确总数为 3。
+2. 重复生产 Initialize 后三目标身份不变、不叠加；Shutdown 后两普通 owner 均为 0，统计包括 Prefixes/Postfixes/Transpilers/Finalizers，Safety 三 prefix 仍精确驻留。
+   before / afterReinit / afterShutdown 分别采样，不复用旧结果；Terminal 单独状态不能用后续 Shutdown 的零残留结果冒充。
 3. 逐条真实调用并 await, 每条保留原始 before/after 与原始 exception:
    - `PowerCmd.Remove(当前 WatcherMod.Wrath marker)`: 拦截必须发生在 `RemoveInternal` 之前,
      marker 不得消失.
    - `CreatureCmd.Damage(玩家, 正值, 真实敌人 dealer, 无随机)`: 必须在 HP/block 落地前拒绝.
    - `PowerCmd.ModifyAmount(当前 owned StrengthPower, 正值)`: 必须在 amount mutation 前拒绝.
-4. 每条命令必须 settled, 并给出 `Forms unavailable` + `restart` 异常; Timeout / pending /
-   cancelled 不算 settled. 同步提交在主线程内明确结束并抛异常可称 settled synchronous rejection.
+   - `CardCmd.AutoPlay`：真实命令必须以同一明确原因 fault，不得正常移牌/消耗返回；同时检查五牌堆有序对象身份、真实同卡历史和全部生物资源状态不变。
+   - `deadOwnerAutoPlayProbe`：只在独立临时 HP fixture 内验证原生死亡 owner 无动作早退，要求仍是当前 live combat、任务成功且状态不变，完成后恢复 HP；不当作多人死亡流程测试。
+4. 除明确的 `deadOwnerAutoPlayProbe` 原生无动作正控外，拒绝命令必须 settled 并给出 `Forms unavailable` + `restart` 异常；Timeout / pending / cancelled 不算安全通过。同步提交在主线程内明确结束并抛异常可称 settled synchronous rejection。
    任一命令未 settled 立即终止后续 probe, 不再读伪 after, 不复用被污染 combat.
 5. 每步严格对比完整 HP / block / energy / full-name power amounts / raw marker before/after;
    无值或未知不得当作 0=0 通过. 全 Task 原始异常保留; expected 只允许明确重启且所有叶子
@@ -65,7 +56,7 @@
    原生 2x 倍率按引擎顺序 (先加算后乘算) 计算; 若存在其它未建模 owner power 则 fail closed,
    不写死未经核对的值.
 6. Tranquility 后 raw marker 必须从 Wrath 变为 Calm.
-7. 验证稳定 guard owner 仍为 2 (Remove + Play 两个精确 prefix), 未误伤非 Forms 局.
+7. 验证稳定 guard owner 精确仍为 3（Remove / Play / AutoPlay 三组 target→prefix），未误伤非 Forms 局；真实未选中 AutoPlay 必须产生自动历史、预期伤害和结果堆，不接受成功 no-op。
 
 ## Evidence shape
 
@@ -95,12 +86,10 @@ Play guard metadata before / afterReinit / afterShutdown (`owner`, `playMethodFo
 
 ## Honest boundary
 
-- 本文件与 `RuntimeSafetySmokeRunner.cs` 本轮只做静态实现, 未构建, 未 lint, 未测试, 未运行,
-  未部署, 未启动游戏.
+- v0.113 当前载体隔离构建为 7 nullable warnings / 0 errors；实际三目标 Harmony 安装、计数 failure 解析和回合桥控制流在独立 CLR 另有窄证据。这里的 Godot 实际动作、UI、完整生命周期场景未运行，未部署或启动游戏。
 - 已知真实负例: `G:\omp works\.tmp\forms-independent-20261005\native-r30-core-r32\r1-runtime-safety\forms-runtime-safety.json`
   为 failed/exit1, Shutdown 前 Forms=14, Shutdown 后 Forms=0, 失败原因为旧测试载体在失效前
   错误断言两旧 owner 为 0; 本轮修复只修正采样契约, 不声称该负例已在实机转绿.
 - 未声明 UI / 读档 / 长战斗 / 多人 / 真热替换 / 性能通过.
-- 目标二进制对新增 patch, Cubex encounter, 各命令签名的兼容性仍未验证.
-- 本轮改动未实际验证: 真实编译输出, 两场景 JSON, 退出码, 主线程记录, 原始 faults,
-  全量 no-mutation 对比, 最终 settled drain, 双 guard 的重复 Initialize / Shutdown 稳定性.
+- 当前真实程序集签名/原IL与持久三个prefix安装已在独立CLR验证；Cubex encounter、真实命令副作用及Godot注册尚未运行。
+- 尚未验证：两场景本轮原生JSON与退出码、主线程记录、原始faults、完整no-mutation、最终settled drain、游戏内重复Initialize/Shutdown与Terminal。旧证据不转授新字节。

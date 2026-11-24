@@ -56,6 +56,8 @@ public static class FormStanceWatcherBridge
     }
 
     private static readonly object Gate = new();
+    // One lifecycle lock owns ordinary patches and the optional bridge; teardown is reentrant.
+    internal static object LifecycleLock => Gate;
     private static BridgeState _state = BridgeState.Unbound;
     private static Binding? _binding;
 
@@ -132,7 +134,6 @@ public static class FormStanceWatcherBridge
         public required Func<Player, CardModel?, Task> EnterDivinity { get; init; }
         public required Func<Player, Task> ExitStance { get; init; }
         public required Func<Creature, Type?> GetCurrentStance { get; init; }
-        public required Func<Player, Type?, Type?, Task> OnStanceChanged { get; init; }
         public required Func<Player, Func<PlayerChoiceContext, Task>, Task> RunWithHookContext { get; init; }
     }
 
@@ -212,10 +213,20 @@ public static class FormStanceWatcherBridge
                     throw new WatcherContractException(
                         "Forms own Harmony patches are not fully installed; refusing to publish Bound");
                 Binding candidate = ValidateBinding(specs);
+                if (AbortClosedInstallation(harmony, specs))
+                    return false;
                 foreach (PatchSpec spec in specs)
+                {
                     harmony.Patch(spec.Target, ToPatch(spec.Prefix), ToPatch(spec.Postfix), ToPatch(spec.Transpiler));
+                    if (AbortClosedInstallation(harmony, specs))
+                        return false;
+                }
                 foreach (PatchSpec spec in specs)
+                {
                     VerifyInstalled(spec);
+                    if (AbortClosedInstallation(harmony, specs))
+                        return false;
+                }
                 // Publish capability only after ALL patches, including the menu entry, have succeeded.
                 _harmony = harmony;
                 _binding = candidate;
@@ -237,6 +248,8 @@ public static class FormStanceWatcherBridge
             }
             catch (Exception error)
             {
+                if (AbortClosedInstallation(harmony, specs))
+                    return false;
                 _binding = null;
                 _harmony = null;
                 _boundAssembly = null;
@@ -244,20 +257,14 @@ public static class FormStanceWatcherBridge
                 _bindingGeneration++;
                 BoundTargets = Array.Empty<string>();
                 InstalledTargets.Clear();
-                var rollbackFailures = new List<string>();
-                foreach (MethodInfo target in specs.Select(spec => spec.Target).Distinct().Reverse())
+                List<string> rollbackFailures = RollbackInstallation(harmony, specs);
+                // Unpatch can itself invoke third-party transpilers. Preserve a sink entered
+                // during rollback rather than classifying the original exception over it.
+                if (_state is BridgeState.Terminal or BridgeState.ShuttingDown)
                 {
-                    try
-                    {
-                        // Null only when `new Harmony(...)` itself threw; nothing was patched then.
-                        harmony?.Unpatch(target, HarmonyPatchType.All, HarmonyId);
-                        if (Harmony.GetPatchInfo(target)?.Owners.Contains(HarmonyId) == true)
-                            rollbackFailures.Add(Describe(target) + ": owner still present");
-                    }
-                    catch (Exception rollbackError)
-                    {
-                        rollbackFailures.Add(Describe(target) + ": " + rollbackError.Message);
-                    }
+                    if (rollbackFailures.Count != 0)
+                        Log.Error("Forms: closed installation rollback failed: " + string.Join("; ", rollbackFailures));
+                    return false;
                 }
 
                 // Allow-list classification: only "Watcher assembly not loaded yet" is retryable.
@@ -290,6 +297,35 @@ public static class FormStanceWatcherBridge
                 return false;
             }
         }
+    }
+
+    private static bool AbortClosedInstallation(Harmony? harmony, IEnumerable<PatchSpec> specs)
+    {
+        if (_state is not (BridgeState.Terminal or BridgeState.ShuttingDown))
+            return false;
+        List<string> failures = RollbackInstallation(harmony, specs);
+        if (failures.Count != 0)
+            Log.Error("Forms: closed installation rollback failed: " + string.Join("; ", failures));
+        return true;
+    }
+
+    private static List<string> RollbackInstallation(Harmony? harmony, IEnumerable<PatchSpec> specs)
+    {
+        var failures = new List<string>();
+        foreach (MethodInfo target in specs.Select(spec => spec.Target).Distinct().Reverse())
+        {
+            try
+            {
+                harmony?.Unpatch(target, HarmonyPatchType.All, HarmonyId);
+                if (Harmony.GetPatchInfo(target)?.Owners.Contains(HarmonyId) == true)
+                    failures.Add(Describe(target) + ": owner still present");
+            }
+            catch (Exception error)
+            {
+                failures.Add(Describe(target) + ": " + error.Message);
+            }
+        }
+        return failures;
     }
 
     public static bool TryBindOnMainThreadEntry()
@@ -831,6 +867,8 @@ public static class FormStanceWatcherBridge
 
     private static void EnterTerminalLocked(string reason)
     {
+        if (_state is BridgeState.Terminal or BridgeState.ShuttingDown)
+            return;
         _state = BridgeState.Terminal;
         UnavailableReason = reason;
         _bindingGeneration++;
@@ -858,6 +896,7 @@ public static class FormStanceWatcherBridge
                 Log.Error("Forms: terminal unpatch failed for " + Describe(target) + ": " + error.Message);
             }
         }
+        MainFile.StopOrdinaryPatches();
         Log.Error("Forms: bridge terminal; " + reason);
     }
 
@@ -950,7 +989,6 @@ public static class FormStanceWatcherBridge
             EnterDivinity = enterDivinity.CreateDelegate<Func<Player, CardModel?, Task>>(),
             ExitStance = exit.CreateDelegate<Func<Player, Task>>(),
             GetCurrentStance = current.CreateDelegate<Func<Creature, Type?>>(),
-            OnStanceChanged = changed.CreateDelegate<Func<Player, Type?, Type?, Task>>(),
             RunWithHookContext = context.CreateDelegate<Func<Player, Func<PlayerChoiceContext, Task>, Task>>()
         };
     }
@@ -1098,11 +1136,38 @@ public static class FormStanceWatcherBridge
             await PowerCmd.Remove(old);
         if (!IsLeaseCurrent(lease) || !owner.Powers.Contains(marker) || CombatManager.Instance.IsEnding)
             return;
-        WatcherFormStancePower tracking = FormStanceMode.CreateTracking(KindOfMarker(marker.GetType()), marker);
-        await PowerCmd.Apply(new ThrowingPlayerChoiceContext(), tracking, owner, 1m, owner, source);
-        if (IsLeaseCurrent(lease) && !CombatManager.Instance.IsEnding
-            && owner.Powers.Contains(marker) && !owner.Powers.Contains(tracking))
-            throw new InvalidOperationException("A power hook rejected the required Watcher form carrier");
+        // The hook context owns the complete carrier-entry task, including its exact-effect
+        // cleanup on a late fault. A player choice may pause this task onto a native hook action;
+        // do not await the paused body again after the helper returns.
+        await lease.Binding.RunWithHookContext(owner.Player, async context =>
+        {
+            if (!IsLeaseCurrent(lease) || !owner.Powers.Contains(marker) || CombatManager.Instance.IsEnding)
+                return;
+            WatcherFormStancePower tracking = FormStanceMode.CreateTracking(KindOfMarker(marker.GetType()), marker);
+            tracking.BindEntryContext(context);
+            try
+            {
+                await PowerCmd.Apply(context, tracking, owner, 1m, owner, source);
+                if (IsLeaseCurrent(lease) && !CombatManager.Instance.IsEnding
+                    && owner.Powers.Contains(marker) && !owner.Powers.Contains(tracking))
+                    throw new InvalidOperationException("A power hook rejected the required Watcher form carrier");
+            }
+            catch (Exception entryError)
+            {
+                // PowerCmd also awaits AfterPowerAmountChanged after the carrier's own
+                // AfterApplied has returned. Keep cleanup inside this complete hook task.
+                try
+                {
+                    if (owner.Powers.Contains(tracking))
+                        await PowerCmd.Remove(tracking);
+                }
+                catch (Exception cleanupError)
+                {
+                    throw new AggregateException("Form entry and exact-carrier cleanup both failed", entryError, cleanupError);
+                }
+                throw;
+            }
+        });
     }
 
     private static void MarkerRemovedPostfix(PowerModel __instance, Creature __0, ref Task __result)
@@ -1270,7 +1335,7 @@ public static class FormStanceWatcherBridge
         // In form mode CelestialFormPower alone grants max(round, 3). No grant-then-subtract.
     }
 
-    private static (int Remove, int Notify) ValidateEndTurnSites(IReadOnlyList<CodeInstruction> body)
+    private static int ValidateEndTurnSites(IReadOnlyList<CodeInstruction> body)
     {
         int[] removes = body.Select((instruction, index) => (instruction, index))
             .Where(item => Calls(item.instruction, RemovePowerMethod)).Select(item => item.index).ToArray();
@@ -1291,43 +1356,66 @@ public static class FormStanceWatcherBridge
         if (!notify.IsStatic || notify.ReturnType != typeof(Task)
             || !notify.GetParameters().Select(parameter => parameter.ParameterType).SequenceEqual(new[] { typeof(Player), typeof(Type), typeof(Type) }))
             throw new WatcherContractException("EndTurnSafely notification signature changed");
-        return (removes[0], notifications[0]);
+        int remove = removes[0];
+        int branch = remove - 2;
+        if (remove < 5
+            || body[remove - 5].operand is not MethodInfo getPower
+            || getPower.DeclaringType != typeof(Creature) || getPower.Name != nameof(Creature.GetPower)
+            || !getPower.IsGenericMethod || getPower.GetGenericArguments().Length != 1
+            || getPower.GetGenericArguments()[0].FullName != "WatcherMod.Divinity"
+            || (body[branch].opcode != OpCodes.Brfalse && body[branch].opcode != OpCodes.Brfalse_S)
+            || body[branch].operand is not Label exitLabel)
+            throw new WatcherContractException("EndTurnSafely Divinity null-branch shape changed");
+        int markerLocal = LocalIndex(body[remove - 4], store: true);
+        if (markerLocal < 0 || LocalIndex(body[branch - 1], store: false) != markerLocal
+            || LocalIndex(body[remove - 1], store: false) != markerLocal)
+            throw new WatcherContractException("EndTurnSafely removal no longer uses its checked Divinity local");
+        int[] exits = body.Select((instruction, index) => (instruction, index))
+            .Where(item => item.instruction.labels.Contains(exitLabel)).Select(item => item.index).ToArray();
+        if (exits.Length != 1 || exits[0] <= notifications[0]
+            || (body[exits[0]].opcode != OpCodes.Leave && body[exits[0]].opcode != OpCodes.Leave_S)
+            || body.Skip(remove - 4).Take(4).Any(instruction => instruction.blocks.Count != 0)
+            || body[remove - 1].labels.Count != 0 || body[remove].labels.Count != 0)
+            throw new WatcherContractException("EndTurnSafely fallback branch no longer encloses removal and notification");
+        return branch;
+    }
+
+    private static int LocalIndex(CodeInstruction instruction, bool store)
+    {
+        OpCode code = instruction.opcode;
+        if (code == (store ? OpCodes.Stloc_0 : OpCodes.Ldloc_0)) return 0;
+        if (code == (store ? OpCodes.Stloc_1 : OpCodes.Ldloc_1)) return 1;
+        if (code == (store ? OpCodes.Stloc_2 : OpCodes.Ldloc_2)) return 2;
+        if (code == (store ? OpCodes.Stloc_3 : OpCodes.Ldloc_3)) return 3;
+        if (code != (store ? OpCodes.Stloc : OpCodes.Ldloc)
+            && code != (store ? OpCodes.Stloc_S : OpCodes.Ldloc_S)) return -1;
+        return instruction.operand switch
+        {
+            LocalBuilder local => local.LocalIndex,
+            LocalVariableInfo local => local.LocalIndex,
+            byte index => index,
+            short index => index,
+            int index => index,
+            _ => -1
+        };
     }
 
     private static IEnumerable<CodeInstruction> EndTurnTranspiler(IEnumerable<CodeInstruction> instructions)
     {
         List<CodeInstruction> body = instructions.Select(instruction => new CodeInstruction(instruction)).ToList();
-        (int remove, int notify) = ValidateEndTurnSites(body);
-        body[remove].opcode = OpCodes.Call;
-        body[remove].operand = Hook(nameof(RemoveEndTurnDivinity));
-        body[notify].opcode = OpCodes.Call;
-        body[notify].operand = Hook(nameof(NotifyEndTurnDivinity));
+        int branch = ValidateEndTurnSites(body);
+        var predicate = new CodeInstruction(OpCodes.Call, Hook(nameof(ShouldRunEndTurnDivinityRemoval)));
+        predicate.labels.AddRange(body[branch].labels);
+        body[branch].labels.Clear();
+        body.Insert(branch, predicate);
+        // Keep the original Remove/await/OnStanceChanged calls. An ordinary run that becomes
+        // pending during Remove must still finish its own native continuation, without a lease.
         return body;
     }
 
-    private static async Task RemoveEndTurnDivinity(PowerModel? marker)
-    {
-        if (marker != null && CallbacksAllowed && FormStanceMode.IsSelected(marker.Owner.Player)
-            && KindOfMarker(marker.GetType()) == FormStanceKind.Divinity)
-            return;
-        await PowerCmd.Remove(marker);
-    }
-
-    private static async Task NotifyEndTurnDivinity(Player player, Type? previous, Type? next)
-    {
-        if (CallbacksAllowed && FormStanceMode.IsSelected(player)
-            && KindOfMarker(previous) == FormStanceKind.Divinity && previous == next)
-            return;
-        // Acquire a generation lease (also fails closed while an AssemblyLoad notification is
-        // pending), then invoke the bound native delegate OUTSIDE the lock. This keeps the call
-        // tied to the exact binding and never reuses a stale/cleared delegate.
-        if (!TryAcquireLease(out BindingLease lease) || !IsLeaseCurrent(lease))
-        {
-            Log.Error("Forms: native Watcher notification unavailable (binding not current); notification skipped.");
-            return;
-        }
-        await lease.Binding.OnStanceChanged(player, previous, next);
-    }
+    private static bool ShouldRunEndTurnDivinityRemoval(PowerModel? marker)
+        => marker != null && !(CallbacksAllowed && FormStanceMode.IsSelected(marker.Owner.Player)
+            && KindOfMarker(marker.GetType()) == FormStanceKind.Divinity);
 }
 
 internal static class FormStanceInstructionLookup

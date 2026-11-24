@@ -38,6 +38,8 @@ public sealed class DemonFormPower : CustomPowerModel
         public Action? strengthRemovedHandler;
         public StrengthPower? removedStrength;
         public bool strengthRemovedAtZero;
+        public Action<PowerModel>? replacementAppliedHandler;
+        public Action? formRemovedHandler;
         public bool initialized;
         public bool refreshing;
         public bool removed;
@@ -71,6 +73,7 @@ public sealed class DemonFormPower : CustomPowerModel
         }
 
         data.initialized = true;
+        ObserveStrengthReplacements(Owner, data);
         await RefreshStrength(new ThrowingPlayerChoiceContext());
     }
 
@@ -91,6 +94,7 @@ public sealed class DemonFormPower : CustomPowerModel
         {
             return;
         }
+        var lifetime = new DemonFormStrengthTransaction.Lifetime(owner);
 
         int round = CurrentRound;
         decimal target = (decimal)round * (round + 1m) / 2m;
@@ -103,13 +107,15 @@ public sealed class DemonFormPower : CustomPowerModel
 
         await ForgetPurgedStrength(owner, data);
         data.refreshing = true;
+        Exception? primary = null;
         try
         {
             Flash();
+            lifetime.RequireCurrent();
             StrengthPower? strength = owner.GetPower<StrengthPower>();
             if (strength == null)
             {
-                await ApplyNewStrength(choiceContext, owner, delta, data);
+                await ApplyNewStrength(choiceContext, lifetime, delta, data);
             }
             else
             {
@@ -125,28 +131,55 @@ public sealed class DemonFormPower : CustomPowerModel
                     strength,
                     delta,
                     owner,
+                    lifetime,
                     accepted => data.grantedStrength += accepted);
             }
-
-            await ForgetPurgedStrength(owner, data);
+        }
+        catch (Exception error)
+        {
+            primary = error;
+            throw;
         }
         finally
         {
             data.refreshing = false;
-            // A grant hook may remove this form while the awaited grant is still in flight.
-            // AfterRemoved must not await that same grant recursively.
-            if (data.removed)
+            try
             {
-                await RemoveGrantedStrength(owner, data);
+                if (!lifetime.IsCurrent)
+                {
+                    // Reset removes powers without AfterRemoved. Retire the old subscription
+                    // and ledger without ever restoring or withdrawing a new combat's Strength.
+                    StopObservingStrengthReplacements(owner, data);
+                    UntrackStrength(data);
+                    data.removed = true;
+                    data.cleanupComplete = true;
+                    data.grantedStrength = 0m;
+                    data.removedStrength = null;
+                    data.strengthRemovedAtZero = false;
+                }
+                else
+                {
+                    await ForgetPurgedStrength(owner, data);
+                    // Same-combat removal may finish while this grant is suspended.
+                    if (data.removed) await RemoveGrantedStrength(owner, data);
+                }
+            }
+            catch (Exception cleanup) when (primary != null)
+            {
+                throw new AggregateException("Demon Strength grant and withdrawal both failed.",
+                    primary, cleanup);
             }
         }
     }
 
-    private static async Task ApplyNewStrength(PlayerChoiceContext choiceContext, Creature owner, decimal delta, Data data)
+    private static async Task ApplyNewStrength(PlayerChoiceContext choiceContext,
+        DemonFormStrengthTransaction.Lifetime lifetime, decimal delta, Data data)
     {
+        Creature owner = lifetime.Owner;
         StrengthPower strength = (StrengthPower)ModelDb.Power<StrengthPower>().ToMutable();
         int acceptedAmount = 0;
         bool observed = false;
+        bool recorded = false;
         void CaptureInitialAmount()
         {
             if (!observed)
@@ -155,23 +188,63 @@ public sealed class DemonFormPower : CustomPowerModel
                 acceptedAmount = strength.Amount;
             }
         }
-
-        // A non-generic Apply has no return value. A zeroed/blocked grant can leave the mutable
-        // instance unattached. Capture the first actual SetAmount, not later reactive bonuses.
-        strength.DisplayAmountChanged += CaptureInitialAmount;
-        try
+        void RecordAttachedStrength(PowerModel applied)
         {
-            await PowerCmd.Apply(choiceContext, strength, owner, delta, owner, null, silent: true);
-        }
-        finally
-        {
-            strength.DisplayAmountChanged -= CaptureInitialAmount;
-            if (observed && (ReferenceEquals(owner.GetPower<StrengthPower>(), strength) || strength.Amount == 0))
+            if (!recorded && observed && ReferenceEquals(applied, strength))
             {
+                recorded = true;
                 data.grantedStrength += acceptedAmount;
                 TrackStrength(data, strength);
             }
         }
+
+        // Capture the stored grant, then register its provenance at attachment, before any
+        // awaited after-power hook can zero/remove it or apply a replacement aggregate.
+        strength.DisplayAmountChanged += CaptureInitialAmount;
+        owner.PowerApplied += RecordAttachedStrength;
+        try
+        {
+            await DemonFormStrengthTransaction.ApplyNewAsync(choiceContext, strength, lifetime, delta);
+        }
+        finally
+        {
+            strength.DisplayAmountChanged -= CaptureInitialAmount;
+            owner.PowerApplied -= RecordAttachedStrength;
+            // A preceding PowerApplied listener may throw after the actual attachment. Account
+            // for that stored grant too, but never charge an instance that was never attached.
+            if (!recorded && ReferenceEquals(owner.GetPower<StrengthPower>(), strength))
+                RecordAttachedStrength(strength);
+        }
+    }
+
+    private void ObserveStrengthReplacements(Creature owner, Data data)
+    {
+        // Subscribe at attachment time, not on the next refresh: the replacement can itself
+        // be purged before another turn or form exit, and that purge must end our old ledger.
+        Action<PowerModel> applied = power =>
+        {
+            if (power is StrengthPower strength && data.strengthRemovedAtZero
+                && data.grantedStrength != 0m
+                && ReferenceEquals(data.removedStrength, data.strength))
+            {
+                TrackStrength(data, strength);
+            }
+        };
+        Action removed = () => StopObservingStrengthReplacements(owner, data);
+        data.replacementAppliedHandler = applied;
+        data.formRemovedHandler = removed;
+        owner.PowerApplied += applied;
+        Removed += removed;
+    }
+
+    private void StopObservingStrengthReplacements(Creature owner, Data data)
+    {
+        if (data.replacementAppliedHandler != null)
+            owner.PowerApplied -= data.replacementAppliedHandler;
+        if (data.formRemovedHandler != null)
+            Removed -= data.formRemovedHandler;
+        data.replacementAppliedHandler = null;
+        data.formRemovedHandler = null;
     }
 
     private static void TrackStrength(Data data, StrengthPower strength)
@@ -228,17 +301,23 @@ public sealed class DemonFormPower : CustomPowerModel
         bool zeroAggregate = ReferenceEquals(data.removedStrength, tracked)
             && data.strengthRemovedAtZero
             && data.grantedStrength != 0m;
-        bool replacement = current != null && !ReferenceEquals(current, tracked);
+        if (zeroAggregate && current != null)
+        {
+            // Reaching zero cancels contributions, not their provenance. A later external grant
+            // uses a new aggregate; carry our ledger forward so exit preserves the external net.
+            // Tracking its removal also keeps an explicit later purge distinct from zeroing.
+            TrackStrength(data, current);
+            return Task.CompletedTask;
+        }
         decimal granted = data.grantedStrength;
         UntrackStrength(data);
         data.removedStrength = null;
         data.strengthRemovedAtZero = false;
 
-        if (!zeroAggregate || replacement)
+        if (!zeroAggregate)
         {
-            // An explicit purge or a replacement instance means the old aggregate no longer
-            // carries this form's contribution. Clear it before a later unrelated Strength can
-            // absorb the form's withdrawal.
+            // An explicit purge ends the old aggregate and all contributions it carried.
+            // A later unrelated Strength must not absorb that already-purged withdrawal.
             data.grantedStrength = 0m;
             return Task.CompletedTask;
         }
@@ -254,8 +333,8 @@ public sealed class DemonFormPower : CustomPowerModel
             return Task.CompletedTask;
         }
 
-        // A non-null current instance was already classified as a replacement above and returned.
-        // Only the no-replacement case may recreate the external remainder.
+        // A replacement already inherited the ledger above. Without one, restore only the
+        // external remainder and retire the form's old contribution.
         if (current == null)
         {
             StrengthPower restored = (StrengthPower)ModelDb.Power<StrengthPower>().ToMutable();
@@ -276,6 +355,7 @@ public sealed class DemonFormPower : CustomPowerModel
     {
         Data data = GetInternalData<Data>();
         data.removed = true;
+        StopObservingStrengthReplacements(oldOwner, data);
         if (!data.refreshing)
         {
             await RemoveGrantedStrength(oldOwner, data);

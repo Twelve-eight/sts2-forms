@@ -86,9 +86,9 @@ public static class FormStanceMode
     }
 
     /// <summary>
-    /// Throwing action gate for a real PlayCardAction.ExecuteAction entry. It reuses the exact
-    /// live predicate and throws the same explicit restart exception; it must never be used by a
-    /// read-only query.
+    /// Throwing action gate for PlayCardAction.ExecuteAction and CardCmd.AutoPlay entries.
+    /// It reuses the exact live predicate and throws the same explicit restart exception;
+    /// it must never be used by a read-only playability query.
     /// </summary>
     public static void ThrowIfSelectedFormsActionUnavailable(ICombatState? combatState)
     {

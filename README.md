@@ -5,7 +5,7 @@ Forms 是独立 mod,不是 Spire1 的插件,也不以 Spire1 为编译期依赖.
 ## 安装
 
 1. 将 `Forms.dll`,`Forms.pck`,`Forms.json` 放入 mod loader 识别的 `Forms` 目录.
-2. 同时安装 BaseLib >= 3.4.5,以及一个兼容的 Watcher.
+2. 当前源码目标为游戏 v0.113.0，需 BaseLib >= 3.4.8（连同该官方包要求的 BaseLibCompatibilityHelper）及兼容的 Watcher；当前离线核对对象是 Watcher 0.10.11。这里不是新版发布或实机验收声明。
 3. 入口是自定义 run modifier"姿态形态";只有选中该 modifier 的自定义对局才启用,不默认对所有普通局开启.
 4. 未安装 Watcher 时,Forms 不提供入口与桥接,但不应阻塞其它 mod.
 
@@ -29,7 +29,7 @@ Forms 是独立 mod,不是 Spire1 的插件,也不以 Spire1 为编译期依赖.
 - 当前设计与契约:`G:\omp works\Sts\sts2-forms\DEVELOP.md`.
 - 上游契约:`G:\omp works\Sts\sts2-spire1\docs\DEVELOP-forms-independent-20261005.md`.
 - 两个 test-only 工程:`G:\omp works\Sts\sts2-forms\tests\FormsNativeSmoke`,`G:\omp works\Sts\sts2-forms\tests\FormsSaveGuardSmoke`;它们不进入玩家包.
-- 当前 r40 中央证据路径:`G:\omp works\.tmp\forms-independent-20261005\forms-build-r40.log`,`forms-build-r40-status.json`,`forms-independent-r40-gates.json`,`native-r40-effects-r40\matrix-summary.json`,`native-r40-lifecycle-r40\matrix-summary.json`,`native-r40-runtime-safety-r40\matrix-summary.json`,`native-r40-unselected-r40\matrix-summary.json`,`native-r40-shutdown-r40\matrix-summary.json`,`native-r40-terminal-r40\matrix-summary.json`,`native-r40-r8-startup-matrix-r40\matrix-summary.json`,`Forms-Beta-20261005-r40-evidence.json`.
+- r40 是历史证据，不是当前 v0.113 验收；其旧目录已不可复核。当前修复、依赖身份和正反例见 `DEVLOG.md` 最新节与 `DEVELOP.md` 的 v0.113 契约；离线效果/IL 检查不代替实际游戏加载与玩法。
 
 ## 未验证边界
 

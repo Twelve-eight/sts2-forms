@@ -65,6 +65,7 @@ public sealed class SerpentFormPower : CustomPowerModel
         public PendingTracker pending = new();
         public bool exitHandled;
         public bool completionBridge;
+        public bool quarantined;
     }
 
     public bool GrantExitEnergy { get; set; } = true;
@@ -89,7 +90,7 @@ public sealed class SerpentFormPower : CustomPowerModel
     public override Task BeforeCardPlayed(CardPlay cardPlay)
     {
         Data data = GetInternalData<Data>();
-        if (!data.completionBridge && cardPlay.Player.Creature == Owner)
+        if (!data.quarantined && !data.completionBridge && cardPlay.Player.Creature == Owner)
         {
             data.pending.Root.plays.Add(cardPlay);
         }
@@ -100,6 +101,11 @@ public sealed class SerpentFormPower : CustomPowerModel
     public override async Task AfterCardPlayed(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
         Data data = GetInternalData<Data>();
+        if (data.quarantined)
+        {
+            return;
+        }
+
         PendingTracker pending = data.pending.Root;
         // Remove before awaiting damage: a repeated callback or a nested card cannot double-trigger.
         if (!pending.plays.Remove(cardPlay))
@@ -108,13 +114,13 @@ public sealed class SerpentFormPower : CustomPowerModel
             // completion bridge's last callback after the shared tracker was consumed.
             if (data.completionBridge && pending.plays.Count == 0 && Owner.Powers.Contains(this))
             {
-                data.exitHandled = true;
-                await PowerCmd.Remove(this);
+                await RemoveCompletionBridge(Owner, data);
             }
 
             return;
         }
 
+        Exception? damageError = null;
         try
         {
             ICombatState? combatState = Owner.CombatState;
@@ -139,12 +145,23 @@ public sealed class SerpentFormPower : CustomPowerModel
             Flash();
             await CreatureCmd.Damage(choiceContext, target, DamagePerCard, ValueProp.Unpowered, Owner, null, null);
         }
+        catch (Exception error)
+        {
+            damageError = error;
+            throw;
+        }
         finally
         {
-            if (data.completionBridge && pending.Root.plays.Count == 0 && Owner.Powers.Contains(this))
+            if (!data.quarantined && data.completionBridge && pending.Root.plays.Count == 0 && Owner.Powers.Contains(this))
             {
-                data.exitHandled = true;
-                await PowerCmd.Remove(this);
+                try
+                {
+                    await RemoveCompletionBridge(Owner, data);
+                }
+                catch (Exception cleanupError) when (damageError != null)
+                {
+                    throw new AggregateException("Serpent damage and bridge cleanup both failed", damageError, cleanupError);
+                }
             }
         }
     }
@@ -152,6 +169,11 @@ public sealed class SerpentFormPower : CustomPowerModel
     public override async Task AfterRemoved(Creature oldOwner)
     {
         Data data = GetInternalData<Data>();
+        if (data.quarantined)
+        {
+            return;
+        }
+
         if (data.completionBridge)
         {
             await RecoverRemovedBridge(oldOwner, data);
@@ -184,6 +206,11 @@ public sealed class SerpentFormPower : CustomPowerModel
     public override async Task AfterCombatEnd(CombatRoom _)
     {
         Data data = GetInternalData<Data>();
+        if (data.quarantined)
+        {
+            return;
+        }
+
         PendingTracker pending = data.pending.Root;
         pending.plays.Clear();
         if (!data.completionBridge || !Owner.Powers.Contains(this))
@@ -191,8 +218,44 @@ public sealed class SerpentFormPower : CustomPowerModel
             return;
         }
 
+        await RemoveCompletionBridge(Owner, data);
+    }
+
+    // A throwing host Removed hook can leave this exact bridge attached. Isolate only
+    // its own empty tracker; other powers may still hold and later refill the old root.
+    private async Task RemoveCompletionBridge(Creature owner, Data data)
+    {
+        if (data.quarantined)
+        {
+            return;
+        }
+
+        PendingTracker tracker = data.pending;
+        PendingTracker root = tracker.Root;
         data.exitHandled = true;
-        await PowerCmd.Remove(this);
+        try
+        {
+            await PowerCmd.Remove(this);
+        }
+        catch (Exception removalError)
+        {
+            try
+            {
+                if (data.completionBridge && !data.quarantined && owner.Powers.Contains(this)
+                    && ReferenceEquals(data.pending, tracker) && ReferenceEquals(tracker.Root, root)
+                    && root.plays.Count == 0)
+                {
+                    data.pending = new PendingTracker();
+                    data.quarantined = true;
+                }
+            }
+            catch (Exception isolationError)
+            {
+                throw new AggregateException("Serpent bridge removal and isolation both failed", removalError, isolationError);
+            }
+
+            throw;
+        }
     }
 
     private async Task FinishRemoval(Creature oldOwner, Data data)
@@ -348,14 +411,16 @@ public sealed class SerpentFormPower : CustomPowerModel
     {
         return owner.Powers
             .OfType<SerpentFormPower>()
-            .FirstOrDefault(power => !power.GetInternalData<Data>().completionBridge);
+            .FirstOrDefault(power => !power.GetInternalData<Data>().quarantined
+                && !power.GetInternalData<Data>().completionBridge);
     }
 
     private static SerpentFormPower? FindBridgeReceiver(Creature owner)
     {
         return owner.Powers
             .OfType<SerpentFormPower>()
-            .FirstOrDefault(power => power.GetInternalData<Data>().completionBridge);
+            .FirstOrDefault(power => !power.GetInternalData<Data>().quarantined
+                && power.GetInternalData<Data>().completionBridge);
     }
 
     private static SerpentFormPower? FindAttachedReceiver(Creature owner, PendingTracker pending)
@@ -363,7 +428,8 @@ public sealed class SerpentFormPower : CustomPowerModel
         PendingTracker root = pending.Root;
         return owner.Powers
             .OfType<SerpentFormPower>()
-            .FirstOrDefault(power => ReferenceEquals(power.GetInternalData<Data>().pending.Root, root));
+            .FirstOrDefault(power => !power.GetInternalData<Data>().quarantined
+                && ReferenceEquals(power.GetInternalData<Data>().pending.Root, root));
     }
 
     private static async Task DiscardPendingAtCombatEnd(Creature owner, PendingTracker pending)
@@ -372,14 +438,15 @@ public sealed class SerpentFormPower : CustomPowerModel
         root.plays.Clear();
         SerpentFormPower[] bridges = owner.Powers
             .OfType<SerpentFormPower>()
-            .Where(power => power.GetInternalData<Data>().completionBridge
+            .Where(power => !power.GetInternalData<Data>().quarantined
+                && power.GetInternalData<Data>().completionBridge
                 && ReferenceEquals(power.GetInternalData<Data>().pending.Root, root))
             .ToArray();
         foreach (SerpentFormPower bridge in bridges)
         {
             if (owner.Powers.Contains(bridge))
             {
-                await PowerCmd.Remove(bridge);
+                await bridge.RemoveCompletionBridge(owner, bridge.GetInternalData<Data>());
             }
         }
     }

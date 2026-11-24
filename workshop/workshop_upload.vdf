@@ -1,0 +1,37 @@
+"workshopitem"
+{
+	"appid"		"2868840"
+	"contentfolder"		"G:\\omp works\\Sts\\sts2-forms\\workshop\\content"
+	"previewfile"		"G:\\omp works\\Sts\\sts2-forms\\workshop\\preview.png"
+	"visibility"		"0"
+	"title"		"Forms: Stance Forms (观者三形态流派)"
+	"description"		"[h1]Forms: Stance Forms[/h1]
+
+在自定义对局中为观者(Watcher)提供可选修正[b]姿态形态 (Stance Forms)[/b]: 将三种原生姿态切换改为三种双形态强力效果组合, 需要搭配兼容的 Watcher 模组.
+[i]Adds an optional Stance Forms custom-run modifier for the Watcher: swaps Calm, Wrath, and Divinity for paired Form effects. Requires a compatible Watcher mod.[/i]
+
+[hr]
+
+[h2]形态替换规则 / Stance transformations[/h2]
+
+[list]
+[*][b]平静 (Calm)[/b] -> 虚空 + 蛇 (Void Form + Serpent Form): 每回合获得 1 次先见并抽牌/回能协同
+[*][b]愤怒 (Wrath)[/b] -> 恶魔 + 死神 (Demon Form + Reaper Form): 回合开始获得力量, 并用回合末灵魂/吸血收益取代双倍受击
+[*][b]神格 (Divinity)[/b] -> 回响 + 天人 (Echo Form + Celestial Form): 保留核心牌双发与高额爆发循环
+[/list]
+
+[h2]安全边界 / Fail-closed safety[/h2]
+
+[list]
+[*]未安装或未启用兼容 Watcher 模组时, 自定义修正列表不会暴露该选项
+[*]运行期通过受保护的 Harmony 桥与安全门禁隔离状态机, 未选中本修正的普通对局完全零影响
+[/list]
+
+[h2]前置依赖 / Requirements[/h2]
+
+[list]
+[*][b]必须[/b]:[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3737335127]BaseLib[/url]
+[*][b]游玩必需[/b]:[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3747526116]Watcher[/url](0.10.20 或兼容版本)
+[/list]"
+	"changenote"		"v0.1.0: 首次公开工坊发布, 适配 v0.113.1 并兼容 Spire1 DrawInternal 共存."
+}

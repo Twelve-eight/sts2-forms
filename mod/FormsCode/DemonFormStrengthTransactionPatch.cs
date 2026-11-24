@@ -6,10 +6,13 @@ using System.Reflection.Emit;
 using System.Threading;
 using System.Threading.Tasks;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Combat.History;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
+using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Models;
 
 namespace Forms.FormsCode;
@@ -24,10 +27,50 @@ namespace Forms.FormsCode;
 /// </summary>
 internal static class DemonFormStrengthTransaction
 {
+    internal readonly struct Lifetime
+    {
+        internal readonly Creature Owner;
+        internal readonly ICombatState Combat;
+        private readonly CombatId? _id;
+        private readonly Player? _player;
+        private readonly PlayerCombatState? _playerState;
+
+        internal Lifetime(Creature owner)
+        {
+            Owner = owner;
+            Combat = owner.CombatState ?? throw new OperationCanceledException("Demon grant owner left combat.");
+            _id = CombatManager.Instance.CurrentCombatId;
+            _player = owner.Player;
+            _playerState = _player?.PlayerCombatState;
+            RequireCurrent();
+        }
+
+        internal bool IsCurrent
+        {
+            get
+            {
+                CombatManager manager = CombatManager.Instance;
+                return manager.IsCurrentLiveCombat(_id) && !manager.IsOverOrEnding
+                    && ReferenceEquals(manager.DebugOnlyGetState(), Combat)
+                    && ReferenceEquals(Owner.CombatState, Combat) && Combat.ContainsCreature(Owner)
+                    && !Owner.IsDead && ReferenceEquals(Owner.Player, _player)
+                    && ReferenceEquals(_player?.PlayerCombatState, _playerState);
+            }
+        }
+
+        internal void RequireCurrent()
+        {
+            if (!IsCurrent)
+                throw new OperationCanceledException("Demon Strength grant left its captured owner/combat.");
+        }
+    }
+
     private sealed class Scope
     {
-        public PowerModel Target = null!;
-        public Action<decimal> Record = null!;
+        public required PowerModel Target;
+        public required Lifetime Lifetime;
+        public Action<decimal>? Record;
+        public bool Existing;
         public int Depth;
         public bool Armed;
         public bool Captured;
@@ -52,13 +95,10 @@ internal static class DemonFormStrengthTransaction
         PowerModel power,
         decimal offset,
         Creature? applier,
+        Lifetime lifetime,
         Action<decimal> record)
     {
-        Scope scope = new()
-        {
-            Target = power,
-            Record = record
-        };
+        Scope scope = CreateScope(power, lifetime, existing: true, record);
         Scope? previous = CurrentScope.Value;
         CurrentScope.Value = scope;
         try
@@ -69,6 +109,88 @@ internal static class DemonFormStrengthTransaction
         {
             CurrentScope.Value = previous;
         }
+    }
+
+    internal static async Task ApplyNewAsync(PlayerChoiceContext context, PowerModel power,
+        Lifetime lifetime, decimal amount)
+    {
+        Scope scope = CreateScope(power, lifetime, existing: false, record: null);
+        Scope? previous = CurrentScope.Value;
+        CurrentScope.Value = scope;
+        try
+        {
+            await PowerCmd.Apply(context, power, lifetime.Owner, amount, lifetime.Owner, null, silent: true);
+        }
+        finally
+        {
+            CurrentScope.Value = previous;
+        }
+    }
+
+    private static Scope CreateScope(PowerModel power, Lifetime lifetime, bool existing, Action<decimal>? record)
+    {
+        var scope = new Scope
+        {
+            Target = power,
+            Lifetime = lifetime,
+            Record = record,
+            Existing = existing
+        };
+        Validate(scope);
+        return scope;
+    }
+
+    private static Scope? GrantFor(PowerModel power)
+    {
+        Scope? scope = CurrentScope.Value;
+        return scope != null && ReferenceEquals(scope.Target, power)
+            && scope.Depth == (scope.Existing ? 1 : 0) ? scope : null;
+    }
+
+    private static void Validate(Scope scope)
+    {
+        scope.Lifetime.RequireCurrent();
+        if (scope.Existing && (!ReferenceEquals(scope.Target.Owner, scope.Lifetime.Owner)
+            || !scope.Lifetime.Owner.Powers.Contains(scope.Target)))
+            throw new OperationCanceledException("Demon Strength grant left its captured aggregate.");
+    }
+
+    internal static Task ValidateAfterBeforeHook(Task task, ICombatState combat, PowerModel power, Creature owner)
+    {
+        Scope? scope = GrantFor(power);
+        return scope == null ? task : CompleteBeforeHook(task, scope, combat, owner);
+    }
+
+    private static async Task CompleteBeforeHook(Task task, Scope scope, ICombatState combat, Creature owner)
+    {
+        await task;
+        Validate(scope);
+        if (!ReferenceEquals(combat, scope.Lifetime.Combat) || !ReferenceEquals(owner, scope.Lifetime.Owner))
+            throw new OperationCanceledException("Demon grant before-hook identity changed.");
+    }
+
+    internal static void ValidateBeforeHistory(ICombatState combat, PowerModel power)
+    {
+        Scope? scope = GrantFor(power);
+        if (scope == null) return;
+        Validate(scope);
+        if (!ReferenceEquals(combat, scope.Lifetime.Combat))
+            throw new OperationCanceledException("Demon grant History state changed.");
+    }
+
+    internal static void ValidateBeforeWrite(PowerModel power)
+    {
+        Scope? scope = GrantFor(power);
+        if (scope != null) Validate(scope);
+    }
+
+    internal static void ValidateBeforeAttach(PowerModel power, Creature owner)
+    {
+        Scope? scope = GrantFor(power);
+        if (scope == null) return;
+        Validate(scope);
+        if (!ReferenceEquals(owner, scope.Lifetime.Owner))
+            throw new OperationCanceledException("Demon grant attachment owner changed.");
     }
 
     /// <summary>
@@ -117,7 +239,7 @@ internal static class DemonFormStrengthTransaction
     internal static void ArmAfterPowerReceived(PowerModel power)
     {
         Scope? scope = CurrentScope.Value;
-        if (scope == null || scope.Armed || scope.Captured || scope.ActiveSetAmount != null
+        if (scope == null || !scope.Existing || scope.Armed || scope.Captured || scope.ActiveSetAmount != null
             || scope.Depth != 1 || !ReferenceEquals(scope.Target, power))
         {
             return;
@@ -133,7 +255,7 @@ internal static class DemonFormStrengthTransaction
     internal static SetAmountState? BeginSetAmount(PowerModel power)
     {
         Scope? scope = CurrentScope.Value;
-        if (scope == null || !scope.Armed || scope.Captured || scope.ActiveSetAmount != null
+        if (scope == null || !scope.Existing || !scope.Armed || scope.Captured || scope.ActiveSetAmount != null
             || scope.Depth != 1 || !ReferenceEquals(scope.Target, power))
         {
             return null;
@@ -190,7 +312,7 @@ internal static class DemonFormStrengthTransaction
         decimal accepted = (decimal)state.Stored - state.Before;
         if (accepted != 0m)
         {
-            scope.Record(accepted);
+            scope.Record!(accepted);
         }
     }
 }
@@ -216,6 +338,40 @@ internal static class DemonFormModifyAmountDepthPatch
     }
 }
 
+// Preserve the real hook body and awaited failure. Only an exact active Demon grant
+// validates its captured lifetime before the caller can publish or write anything.
+[HarmonyPatch(typeof(Hook), nameof(Hook.BeforePowerAmountChanged))]
+internal static class DemonFormBeforeAmountLifetimePatch
+{
+    [HarmonyPostfix]
+    private static void Postfix(ref Task __result, ICombatState combatState, PowerModel power, Creature target)
+        => __result = DemonFormStrengthTransaction.ValidateAfterBeforeHook(__result, combatState, power, target);
+}
+
+[HarmonyPatch(typeof(PowerModel), nameof(PowerModel.ApplyInternal))]
+internal static class DemonFormAttachLifetimePatch
+{
+    [HarmonyPrefix]
+    private static void Prefix(PowerModel __instance, Creature owner)
+        => DemonFormStrengthTransaction.ValidateBeforeAttach(__instance, owner);
+}
+
+[HarmonyPatch(typeof(Creature), nameof(Creature.ApplyPowerInternal))]
+internal static class DemonFormCommitAttachmentLifetimePatch
+{
+    [HarmonyPrefix]
+    private static void Prefix(Creature __instance, PowerModel power)
+        => DemonFormStrengthTransaction.ValidateBeforeAttach(power, __instance);
+}
+
+[HarmonyPatch(typeof(Creature), nameof(Creature.InvokePowerModified))]
+internal static class DemonFormPublishAmountLifetimePatch
+{
+    [HarmonyPrefix]
+    private static void Prefix(Creature __instance, PowerModel power)
+        => DemonFormStrengthTransaction.ValidateBeforeAttach(power, __instance);
+}
+
 /// <summary>
 /// Arms the transaction at PowerCmd's last pre-write statement. The engine calls
 /// CombatManager.History.PowerReceived immediately before it computes and stores the new amount.
@@ -223,6 +379,11 @@ internal static class DemonFormModifyAmountDepthPatch
 [HarmonyPatch(typeof(CombatHistory), nameof(CombatHistory.PowerReceived))]
 internal static class DemonFormArmTransactionPatch
 {
+    [HarmonyPrefix]
+    [HarmonyPriority(Priority.First)]
+    private static void Prefix(ICombatState combatState, PowerModel power)
+        => DemonFormStrengthTransaction.ValidateBeforeHistory(combatState, power);
+
     [HarmonyPostfix]
     [HarmonyPriority(Priority.Last)]
     private static void Postfix(PowerModel power)
@@ -241,6 +402,7 @@ internal static class DemonFormSetAmountCapturePatch
     [HarmonyPrefix]
     private static void Prefix(PowerModel __instance, out object? __state)
     {
+        DemonFormStrengthTransaction.ValidateBeforeWrite(__instance);
         __state = DemonFormStrengthTransaction.BeginSetAmount(__instance);
     }
 

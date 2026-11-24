@@ -8,7 +8,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Helpers;
+using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes;
 using Forms.FormsCode;
 
@@ -48,6 +53,11 @@ internal static class LifecycleSmokeRunner
         "MegaCrit.Sts2.Core.Commands.PowerCmd.Remove(MegaCrit.Sts2.Core.Models.PowerModel power)";
     private const string PlayTargetIdentity =
         "MegaCrit.Sts2.Core.GameActions.PlayCardAction.ExecuteAction()";
+    private const string AutoPlayTargetIdentity =
+        "MegaCrit.Sts2.Core.Commands.CardCmd.AutoPlay("
+        + "MegaCrit.Sts2.Core.GameActions.Multiplayer.PlayerChoiceContext choiceContext,"
+        + "MegaCrit.Sts2.Core.Models.CardModel card,MegaCrit.Sts2.Core.Entities.Creatures.Creature target,"
+        + "MegaCrit.Sts2.Core.Entities.Cards.AutoPlayType type,System.Boolean skipXCapture,System.Boolean skipCardPileVisuals)";
     private const string SafetyPrefixType = "Forms.FormsCode.FormStanceSafetyGuard";
     private const int BridgeTimeoutSeconds = 120;
     private const int TerminalTimeoutSeconds = 30;
@@ -113,6 +123,9 @@ internal static class LifecycleSmokeRunner
 
         // 2. Repeated Initialize/TryBind must not stack patches under either Forms owner.
         var before = CountOwnerPatches();
+        Dictionary<string, object?> safetyBound = SafetyGuardEvidence();
+        payload["safetyGuardBound"] = safetyBound;
+        bool safetyBoundOk = SafetyGuardProof(safetyBound);
         for (int i = 0; i < 3; i++)
         {
             await InvokeOnMainThreadAsync(() =>
@@ -153,16 +166,21 @@ internal static class LifecycleSmokeRunner
                 : "unknown";
         }
 
-        // 3b. Engine guard owner proof: exactly two prefixes under Forms.FormStanceSafety whose
-        // real Harmony targets are PowerCmd.Remove(PowerModel) and PlayCardAction.ExecuteAction().
+        // 3b. Engine guard owner proof after duplicate identity: exactly three prefixes under
+        // Forms.FormStanceSafety on Remove, ExecuteAction and the six-parameter AutoPlay target.
         // This is read from Harmony metadata (owner + patched method + patch type), NOT by
         // direct-calling the prefix.
         Dictionary<string, object?> safetyBefore = SafetyGuardEvidence();
         payload["safetyGuardBefore"] = safetyBefore;
-        bool safetyBeforeOk = SafetyGuardProof(safetyBefore);
+        bool safetyBeforeOk = SafetyGuardProof(safetyBefore)
+            && SafetyGuardSameIdentity(safetyBound, safetyBefore);
+        var terminalOwners = CountOwnerPatches();
+        payload["ownerPatchCountAfterTerminalBeforeShutdown"] = OwnerPatchCounts(terminalOwners);
+        bool terminalOwnersCleared = terminalOwners[BridgeOwner] == 0 && terminalOwners[FormsOwner] == 0;
+        payload["terminalClearedOrdinaryOwners"] = terminalOwnersCleared;
 
         // Re-run the production initializer (idempotent) and prove the safety guard identity and
-        // count do not change: both guard prefixes must stay installed exactly once.
+        // count do not change: all three guard prefixes must stay installed exactly once.
         await InvokeOnMainThreadAsync(() =>
         {
             Forms.FormsCode.MainFile.Initialize();
@@ -172,9 +190,12 @@ internal static class LifecycleSmokeRunner
         payload["safetyGuardAfterReinit"] = safetyAfterReinit;
         bool safetyStable = SafetyGuardProof(safetyAfterReinit)
             && SafetyGuardSameIdentity(safetyBefore, safetyAfterReinit);
+        var terminalAfterReinit = CountOwnerPatches();
+        payload["ownerPatchCountAfterTerminalReinitialize"] = OwnerPatchCounts(terminalAfterReinit);
+        bool terminalStayedClosed = terminalAfterReinit[BridgeOwner] == 0 && terminalAfterReinit[FormsOwner] == 0;
 
         // 4. Shutdown twice; the two original owners must clear, but the safety guard is an
-        // intentional process-lifetime resident and must survive with exactly two prefixes.
+        // intentional process-lifetime resident and must survive with exactly three prefixes.
         await InvokeOnMainThreadAsync(() =>
         {
             // Production Forms teardown, twice, then the bridge owner directly, twice.
@@ -196,8 +217,8 @@ internal static class LifecycleSmokeRunner
             && SafetyGuardSameIdentity(safetyBefore, safetyAfterShutdown);
         payload["safetyGuardSurvivesShutdown"] = safetyResidentAfterShutdown;
 
-        bool ok = noStacking && noResidual
-            && safetyBeforeOk && safetyStable && safetyResidentAfterShutdown
+        bool ok = noStacking && noResidual && terminalOwnersCleared && terminalStayedClosed
+            && safetyBoundOk && safetyBeforeOk && safetyStable && safetyResidentAfterShutdown
             && payload.TryGetValue("bridgeFailedClosedAfterDuplicate", out object? closed) && closed is true;
         if (!ok)
         {
@@ -293,11 +314,14 @@ internal static class LifecycleSmokeRunner
                     if (counts.ContainsKey(patch.owner)) counts[patch.owner]++;
                 foreach (HarmonyLib.Patch patch in info.Transpilers)
                     if (counts.ContainsKey(patch.owner)) counts[patch.owner]++;
+                foreach (HarmonyLib.Patch patch in info.Finalizers)
+                    if (counts.ContainsKey(patch.owner)) counts[patch.owner]++;
             }
         }
         catch (Exception exception)
         {
             FormsNativeSmoke.MainFile.Logger.Error("[FormsNativeSmoke] owner patch accounting failed: " + exception.Message);
+            throw;
         }
         return counts;
     }
@@ -312,9 +336,9 @@ internal static class LifecycleSmokeRunner
 
     /// <summary>
     /// Reads the real Harmony metadata for the process-lifetime safety guard: the patched target
-    /// methods (must be PowerCmd.Remove(PowerModel) and PlayCardAction.ExecuteAction()), the owner
-    /// (Forms.FormStanceSafety), the number of prefixes, and the prefix patch types / declaring
-    /// methods. Uses reflection over HarmonyLib.Patch so it does not depend on a specific Harmony
+    /// methods (PowerCmd.Remove, PlayCardAction.ExecuteAction and exact CardCmd.AutoPlay), the
+    /// owner (Forms.FormStanceSafety), the number of prefixes, and paired target/prefix identities.
+    /// Uses reflection over HarmonyLib.Patch so it does not depend on a specific Harmony
     /// field name layout.
     /// </summary>
     private static Dictionary<string, object?> SafetyGuardEvidence()
@@ -326,6 +350,11 @@ internal static class LifecycleSmokeRunner
             ["targets"] = Array.Empty<string>(),
             ["prefixPatchTypes"] = Array.Empty<string>(),
             ["prefixDeclaringMethods"] = Array.Empty<string>(),
+            ["targetPrefixPairs"] = Array.Empty<string>(),
+            ["autoPlayMethodFound"] = false,
+            ["autoPlayMethodIdentity"] = null,
+            ["autoPlayMethodCanonicalIdentity"] = null,
+            ["autoPlayPatchedBySafetyOwner"] = false,
             ["removeMethodFound"] = false,
             ["removeMethodIdentity"] = null,
             ["removeMethodCanonicalIdentity"] = null,
@@ -337,9 +366,17 @@ internal static class LifecycleSmokeRunner
             evidence["removeMethodFound"] = removeMethod != null;
             evidence["removeMethodIdentity"] = removeMethod?.ToString();
             evidence["removeMethodCanonicalIdentity"] = removeMethod == null ? null : MethodIdentity(removeMethod);
+            MethodInfo? autoPlayMethod = typeof(CardCmd).GetMethod(
+                nameof(CardCmd.AutoPlay), BindingFlags.Public | BindingFlags.Static, null,
+                new[] { typeof(PlayerChoiceContext), typeof(CardModel), typeof(Creature),
+                    typeof(AutoPlayType), typeof(bool), typeof(bool) }, null);
+            evidence["autoPlayMethodFound"] = autoPlayMethod != null && autoPlayMethod.ReturnType == typeof(Task);
+            evidence["autoPlayMethodIdentity"] = autoPlayMethod?.ToString();
+            evidence["autoPlayMethodCanonicalIdentity"] = autoPlayMethod == null ? null : MethodIdentity(autoPlayMethod);
             var targets = new List<string>();
             var patchTypes = new List<string>();
             var declaring = new List<string>();
+            var pairs = new List<string>();
             int prefixCount = 0;
             foreach (MethodBase method in Harmony.GetAllPatchedMethods())
             {
@@ -358,20 +395,26 @@ internal static class LifecycleSmokeRunner
                     {
                         patchTypes.Add(patchMethodBase.DeclaringType?.FullName ?? "unknown");
                         declaring.Add(patchMethodBase.Name);
+                        pairs.Add(MethodIdentity(method) + " -> "
+                            + patchMethodBase.DeclaringType?.FullName + "." + patchMethodBase.Name);
                     }
                     else
                     {
                         patchTypes.Add("unknown");
                         declaring.Add("unknown");
+                        pairs.Add(MethodIdentity(method) + " -> unknown");
                     }
                     if (removeMethod != null && ReferenceEquals(method, removeMethod))
                         evidence["removePatchedBySafetyOwner"] = true;
+                    if (autoPlayMethod != null && method.Equals(autoPlayMethod))
+                        evidence["autoPlayPatchedBySafetyOwner"] = true;
                 }
             }
             evidence["prefixCount"] = prefixCount;
             evidence["targets"] = targets.ToArray();
             evidence["prefixPatchTypes"] = patchTypes.ToArray();
             evidence["prefixDeclaringMethods"] = declaring.ToArray();
+            evidence["targetPrefixPairs"] = pairs.ToArray();
         }
         catch (Exception exception)
         {
@@ -424,18 +467,28 @@ internal static class LifecycleSmokeRunner
         bool removePatched = evidence["removePatchedBySafetyOwner"] is true;
         int prefixCount = evidence["prefixCount"] is int count ? count : -1;
         string removeCanonical = evidence["removeMethodCanonicalIdentity"]?.ToString() ?? "";
+        bool autoPlayFound = evidence["autoPlayMethodFound"] is true;
+        bool autoPlayPatched = evidence["autoPlayPatchedBySafetyOwner"] is true;
+        string autoPlayCanonical = evidence["autoPlayMethodCanonicalIdentity"]?.ToString() ?? "";
         string[] targets = evidence["targets"] as string[] ?? Array.Empty<string>();
         string[] patchTypes = evidence["prefixPatchTypes"] as string[] ?? Array.Empty<string>();
         string[] declaring = evidence["prefixDeclaringMethods"] as string[] ?? Array.Empty<string>();
-        // The process-lifetime safety owner must have exactly the two production prefixes:
-        // PowerCmd.Remove(PowerModel) -> RemovePrefix and PlayCardAction.ExecuteAction() -> PlayPrefix.
-        bool exactTargets = SameSet(targets, new[] { RemoveTargetIdentity, PlayTargetIdentity })
-            && string.Equals(removeCanonical, RemoveTargetIdentity, StringComparison.Ordinal);
-        bool exactPatchTypes = patchTypes.Length == 2
+        string[] pairs = evidence["targetPrefixPairs"] as string[] ?? Array.Empty<string>();
+        // Prove each real target maps to its own prefix, not merely two independent name sets.
+        bool exactTargets = SameSet(targets, new[] { RemoveTargetIdentity, PlayTargetIdentity, AutoPlayTargetIdentity })
+            && string.Equals(removeCanonical, RemoveTargetIdentity, StringComparison.Ordinal)
+            && string.Equals(autoPlayCanonical, AutoPlayTargetIdentity, StringComparison.Ordinal);
+        bool exactPatchTypes = patchTypes.Length == 3
             && patchTypes.All(type => string.Equals(type, SafetyPrefixType, StringComparison.Ordinal));
-        bool exactDeclaring = SameSet(declaring, new[] { "RemovePrefix", "PlayPrefix" });
-        return removeFound && removePatched && prefixCount == 2
-            && exactTargets && exactPatchTypes && exactDeclaring;
+        bool exactDeclaring = SameSet(declaring, new[] { "RemovePrefix", "PlayPrefix", "AutoPlayPrefix" });
+        bool exactPairs = SameSet(pairs, new[]
+        {
+            RemoveTargetIdentity + " -> " + SafetyPrefixType + ".RemovePrefix",
+            PlayTargetIdentity + " -> " + SafetyPrefixType + ".PlayPrefix",
+            AutoPlayTargetIdentity + " -> " + SafetyPrefixType + ".AutoPlayPrefix"
+        });
+        return removeFound && removePatched && autoPlayFound && autoPlayPatched && prefixCount == 3
+            && exactTargets && exactPatchTypes && exactDeclaring && exactPairs && !evidence.ContainsKey("failure");
     }
 
     private static bool SafetyGuardSameIdentity(Dictionary<string, object?> before, Dictionary<string, object?> after)
@@ -452,13 +505,23 @@ internal static class LifecycleSmokeRunner
         string afterRemove = after["removeMethodIdentity"]?.ToString() ?? "";
         string beforeCanonical = before["removeMethodCanonicalIdentity"]?.ToString() ?? "";
         string afterCanonical = after["removeMethodCanonicalIdentity"]?.ToString() ?? "";
-        // Harmony metadata ordering is not stable, but the two target/type/method sets and the
-        // Remove method identity must not change.
+        string[] beforePairs = before["targetPrefixPairs"] as string[] ?? Array.Empty<string>();
+        string[] afterPairs = after["targetPrefixPairs"] as string[] ?? Array.Empty<string>();
+        string beforeAutoPlay = before["autoPlayMethodIdentity"]?.ToString() ?? "";
+        string afterAutoPlay = after["autoPlayMethodIdentity"]?.ToString() ?? "";
+        string beforeAutoPlayCanonical = before["autoPlayMethodCanonicalIdentity"]?.ToString() ?? "";
+        string afterAutoPlayCanonical = after["autoPlayMethodCanonicalIdentity"]?.ToString() ?? "";
+        // Harmony ordering is unstable; paired identities for all three targets must be stable.
         return beforeCount == afterCount
-            && beforeCount == 2
+            && beforeCount == 3
             && SameSet(beforeTargets, afterTargets)
             && SameSet(beforeDeclaring, afterDeclaring)
             && SameSet(beforePatchTypes, afterPatchTypes)
+            && SameSet(beforePairs, afterPairs)
+            && string.Equals(beforeAutoPlay, afterAutoPlay, StringComparison.Ordinal)
+            && string.Equals(beforeAutoPlayCanonical, afterAutoPlayCanonical, StringComparison.Ordinal)
+            && !string.IsNullOrWhiteSpace(beforeAutoPlay)
+            && !string.IsNullOrWhiteSpace(beforeAutoPlayCanonical)
             && string.Equals(beforeRemove, afterRemove, StringComparison.Ordinal)
             && string.Equals(beforeCanonical, afterCanonical, StringComparison.Ordinal)
             && !string.IsNullOrWhiteSpace(beforeRemove)

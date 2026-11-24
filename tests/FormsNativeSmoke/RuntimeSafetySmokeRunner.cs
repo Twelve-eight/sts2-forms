@@ -25,6 +25,7 @@ using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Powers;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Saves;
 using MegaCrit.Sts2.Core.ValueProps;
 using Forms.FormsCode;
 
@@ -59,6 +60,13 @@ namespace FormsNativeSmoke.Run
         private const string RuntimeSafetyPlayTargetDeclaringType = "MegaCrit.Sts2.Core.GameActions.PlayCardAction";
         private const string RuntimeSafetyPlayTargetMethodName = "ExecuteAction";
         private const string RuntimeSafetyPlayTargetReturnType = "System.Threading.Tasks.Task";
+        private const string RuntimeSafetyAutoPlayPrefixMethodName = "AutoPlayPrefix";
+        private const string RuntimeSafetyAutoPlayTargetDeclaringType = "MegaCrit.Sts2.Core.Commands.CardCmd";
+        private static readonly Type[] RuntimeSafetyAutoPlayParameterTypes =
+        {
+            typeof(PlayerChoiceContext), typeof(CardModel), typeof(Creature),
+            typeof(AutoPlayType), typeof(bool), typeof(bool)
+        };
         private const string RuntimeSafetyStrikeEntry = "WATCHER_STRIKE_P";
         private const string RuntimeSafetyTranquilityEntry = "WatcherMod.WatcherTranquility";
         private const int RuntimeSafetyProbeTimeoutSeconds = 30;
@@ -275,9 +283,11 @@ namespace FormsNativeSmoke.Run
                     throw new InvalidOperationException("Loaded Forms assembly identity could not be proven");
                 result["guardBefore"] = await RuntimeSafetyGuardEvidenceOnMainThreadAsync(operations, "runtime-safety guard before");
                 result["playGuardBefore"] = await RuntimeSafetyPlayGuardEvidenceOnMainThreadAsync(operations, "runtime-safety play guard before");
+                result["autoPlayGuardBefore"] = await RuntimeSafetyAutoPlayGuardEvidenceOnMainThreadAsync(operations, "runtime-safety autoplay guard before");
                 result["ownerCountsBefore"] = await RuntimeSafetyOwnerCountsOnMainThreadAsync(operations, "runtime-safety owner counts before");
                 RuntimeSafetyGuardSnapshot guardBefore = RuntimeSafetyGuardSnapshot.From(result["guardBefore"]);
                 RuntimeSafetyPlayGuardSnapshot playGuardBefore = RuntimeSafetyPlayGuardSnapshot.From(result["playGuardBefore"]);
+                RuntimeSafetyAutoPlayGuardSnapshot autoPlayGuardBefore = RuntimeSafetyAutoPlayGuardSnapshot.From(result["autoPlayGuardBefore"]);
                 RuntimeSafetyOwnerCountsSnapshot ownersBefore = RuntimeSafetyOwnerCountsSnapshot.From(result["ownerCountsBefore"]);
                 await InvokeOnMainThreadWithTimeoutAsync(() =>
                 {
@@ -293,6 +303,8 @@ namespace FormsNativeSmoke.Run
                 }, "runtime-safety repeated production Initialize", operations);
                 result["playGuardAfterReinit"] = await RuntimeSafetyPlayGuardEvidenceOnMainThreadAsync(operations, "runtime-safety play guard after reinit");
                 RuntimeSafetyPlayGuardSnapshot playGuardAfterReinit = RuntimeSafetyPlayGuardSnapshot.From(result["playGuardAfterReinit"]);
+                result["autoPlayGuardAfterReinit"] = await RuntimeSafetyAutoPlayGuardEvidenceOnMainThreadAsync(operations, "runtime-safety autoplay guard after reinit");
+                RuntimeSafetyAutoPlayGuardSnapshot autoPlayGuardAfterReinit = RuntimeSafetyAutoPlayGuardSnapshot.From(result["autoPlayGuardAfterReinit"]);
                 result["ownerCountsAfterReinit"] = await RuntimeSafetyOwnerCountsOnMainThreadAsync(operations, "runtime-safety owner counts after reinit");
                 RuntimeSafetyOwnerCountsSnapshot ownersAfterReinit = RuntimeSafetyOwnerCountsSnapshot.From(result["ownerCountsAfterReinit"]);
 
@@ -309,7 +321,7 @@ namespace FormsNativeSmoke.Run
                 result["encounter"] = encounter.Id.Entry;
 
                 Task<RunState> startRun = await InvokeOnMainThreadWithTimeoutAsync(
-                    () => game.StartNewSingleplayerRun(character, shouldSave: false, acts, new[] { ModelDb.Modifier<FormStanceModifier>().ToMutable() }, FixedSeed, GameMode.Custom, ascensionLevel: 0),
+                    () => game.StartNewSingleplayerRun(Player.CreateForNewRun(character, SaveManager.Instance.GenerateUnlockStateFromProgress(), 1UL), shouldSave: false, acts, new[] { ModelDb.Modifier<FormStanceModifier>().ToMutable() }, FixedSeed, GameMode.Standard, isCustomGame: true, ascensionLevel: 0),
                     "runtime-safety start selected run", operations);
                 await AwaitOperationWithTimeoutAsync(startRun, TimeSpan.FromSeconds(RuntimeSafetyRunTimeoutSeconds), "runtime-safety selected run creation", terminalOnFailure: true, detachedOperations: operations);
                 await WaitForConditionWithTimeoutAsync(game, () => runManager.IsInProgress && runManager.DebugOnlyGetState()?.Players.Count > 0, TimeSpan.FromSeconds(RuntimeSafetyRunTimeoutSeconds), "runtime-safety run setup", operations);
@@ -347,6 +359,7 @@ namespace FormsNativeSmoke.Run
                 }
                 result["strengthBeforeShutdown"] = strength.Amount;
                 PowerModel? wrathMarker = await InvokeOnMainThreadWithTimeoutAsync(() => player.Creature.Powers.FirstOrDefault(p => string.Equals(p.GetType().FullName, WatcherWrathMarkerFullName, StringComparison.Ordinal)) ?? throw new InvalidOperationException("Wrath marker missing"), "runtime-safety Wrath marker", operations);
+                CardModel autoPlayCard = await RuntimeSafetyCreateCardAsync(player, RuntimeSafetyStrikeEntry, operations, "runtime-safety prepare automatic strike");
 
                 await InvokeOnMainThreadWithTimeoutAsync(() => { Forms.FormsCode.MainFile.Shutdown(); return true; }, "runtime-safety production Shutdown", operations);
                 await WaitForConditionWithTimeoutAsync(game, () => !FormStanceWatcherBridge.IsAvailable, TimeSpan.FromSeconds(RuntimeSafetyProbeTimeoutSeconds), "runtime-safety bridge unavailable", operations);
@@ -354,22 +367,28 @@ namespace FormsNativeSmoke.Run
                 result["unavailableReason"] = FormStanceWatcherBridge.UnavailableReason;
                 result["guardAfterShutdown"] = await RuntimeSafetyGuardEvidenceOnMainThreadAsync(operations, "runtime-safety guard after");
                 result["playGuardAfterShutdown"] = await RuntimeSafetyPlayGuardEvidenceOnMainThreadAsync(operations, "runtime-safety play guard after shutdown");
+                result["autoPlayGuardAfterShutdown"] = await RuntimeSafetyAutoPlayGuardEvidenceOnMainThreadAsync(operations, "runtime-safety autoplay guard after shutdown");
                 result["ownerCountsAfterShutdown"] = await RuntimeSafetyOwnerCountsOnMainThreadAsync(operations, "runtime-safety owner counts after");
                 RuntimeSafetyGuardSnapshot guardAfter = RuntimeSafetyGuardSnapshot.From(result["guardAfterShutdown"]);
                 RuntimeSafetyPlayGuardSnapshot playGuardAfterShutdown = RuntimeSafetyPlayGuardSnapshot.From(result["playGuardAfterShutdown"]);
+                RuntimeSafetyAutoPlayGuardSnapshot autoPlayGuardAfterShutdown = RuntimeSafetyAutoPlayGuardSnapshot.From(result["autoPlayGuardAfterShutdown"]);
                 RuntimeSafetyOwnerCountsSnapshot ownersAfter = RuntimeSafetyOwnerCountsSnapshot.From(result["ownerCountsAfterShutdown"]);
 
                 bool beforeOwnerCountsHealthy = ownersBefore.Forms >= 0 && ownersBefore.Bridge >= 0
-                    && ownersBefore.Safety == 2 && ownersBefore.Forms > 0 && ownersBefore.Bridge > 0;
+                    && ownersBefore.Safety == 3 && ownersBefore.Forms > 0 && ownersBefore.Bridge > 0;
                 bool afterOwnerCountsHealthy = ownersAfter.Forms == 0 && ownersAfter.Bridge == 0
-                    && ownersAfter.Safety == 2;
+                    && ownersAfter.Safety == 3;
                 bool playGuardPassed = playGuardBefore.MatchesProof && playGuardAfterReinit.MatchesProof
                     && playGuardAfterShutdown.MatchesProof
                     && string.Equals(playGuardBefore.PlayMethodIdentity, playGuardAfterReinit.PlayMethodIdentity, StringComparison.Ordinal)
                     && string.Equals(playGuardBefore.PlayMethodIdentity, playGuardAfterShutdown.PlayMethodIdentity, StringComparison.Ordinal);
+                bool autoPlayGuardPassed = autoPlayGuardBefore.MatchesProof && autoPlayGuardAfterReinit.MatchesProof
+                    && autoPlayGuardAfterShutdown.MatchesProof
+                    && string.Equals(autoPlayGuardBefore.MethodIdentity, autoPlayGuardAfterReinit.MethodIdentity, StringComparison.Ordinal)
+                    && string.Equals(autoPlayGuardBefore.MethodIdentity, autoPlayGuardAfterShutdown.MethodIdentity, StringComparison.Ordinal);
                 bool afterReinitOwnerCountsHealthy = ownersAfterReinit.Forms == ownersBefore.Forms
                     && ownersAfterReinit.Bridge == ownersBefore.Bridge
-                    && ownersAfterReinit.Safety == 2;
+                    && ownersAfterReinit.Safety == 3;
                 result["ownerCountsBeforeHealthy"] = beforeOwnerCountsHealthy;
                 result["ownerCountsAfterReinitHealthy"] = afterReinitOwnerCountsHealthy;
                 result["ownerCountsBeforeForms"] = ownersBefore.Forms;
@@ -377,10 +396,12 @@ namespace FormsNativeSmoke.Run
                 result["ownerCountsBeforeSafety"] = ownersBefore.Safety;
                 result["ownerCountsAfterShutdownHealthy"] = afterOwnerCountsHealthy;
                 result["playGuardPassed"] = playGuardPassed;
+                result["autoPlayGuardPassed"] = autoPlayGuardPassed;
                 bool guardPassed = guardBefore.MatchesProof && guardAfter.MatchesProof
                     && string.Equals(guardBefore.RemoveMethodIdentity, guardAfter.RemoveMethodIdentity, StringComparison.Ordinal)
                     && guardBefore.PrefixCount == 1 && guardAfter.PrefixCount == 1
-                    && playGuardPassed && beforeOwnerCountsHealthy && afterReinitOwnerCountsHealthy && afterOwnerCountsHealthy;
+                    && playGuardPassed && autoPlayGuardPassed
+                    && beforeOwnerCountsHealthy && afterReinitOwnerCountsHealthy && afterOwnerCountsHealthy;
                 result["guardPassed"] = guardPassed;
                 if (!guardPassed)
                     throw new InvalidOperationException("Harmony guard/owner evidence did not match the frozen contract");
@@ -422,7 +443,22 @@ namespace FormsNativeSmoke.Run
                 if (!amountProbe.Passed)
                     throw new InvalidOperationException("PowerCmd.ModifyAmount mutated state or did not settle: " + amountProbe.Failure);
 
-                bool allProbesPassed = guardPassed && removeProbe.Passed && damageProbe.Passed && amountProbe.Passed;
+                Dictionary<string, object?> autoPlayProbe = await RuntimeSafetyAutoPlayProbeAsync(
+                    player, target, autoPlayCard, RuntimeSafetyAutoPlayExpectation.Rejected,
+                    operations, finalExpectedRejectionRoots, "runtime-safety automatic strike");
+                result["autoPlayProbe"] = autoPlayProbe;
+                if (autoPlayProbe["passed"] is not true)
+                    throw new InvalidOperationException("CardCmd.AutoPlay did not reject without side effects: " + autoPlayProbe["failure"]);
+
+                Dictionary<string, object?> deadOwnerProbe = await RuntimeSafetyAutoPlayProbeAsync(
+                    player, target, autoPlayCard, RuntimeSafetyAutoPlayExpectation.DeadOwnerNoOp,
+                    operations, finalExpectedRejectionRoots, "runtime-safety dead-owner automatic strike");
+                result["deadOwnerAutoPlayProbe"] = deadOwnerProbe;
+                if (deadOwnerProbe["passed"] is not true)
+                    throw new InvalidOperationException("Dead-owner CardCmd.AutoPlay did not preserve the native no-op: " + deadOwnerProbe["failure"]);
+
+                bool allProbesPassed = guardPassed && removeProbe.Passed && damageProbe.Passed && amountProbe.Passed
+                    && autoPlayProbe["passed"] is true && deadOwnerProbe["passed"] is true;
                 result["passed"] = allProbesPassed;
                 result["status"] = allProbesPassed ? "passed" : "failed";
                 if (!allProbesPassed)
@@ -448,7 +484,6 @@ namespace FormsNativeSmoke.Run
             ConcurrentQueue<UnobservedFaultEvidence> unobservedFaults,
             List<Exception> finalExpectedRejectionRoots)
         {
-            _ = finalExpectedRejectionRoots;
             var result = RuntimeSafetyBaseResult("unselected");
             int faultsAtStart = unobservedFaults.Count;
             var operations = new List<DetachedOperation>();
@@ -464,9 +499,11 @@ namespace FormsNativeSmoke.Run
                     throw new InvalidOperationException("Loaded Forms assembly identity could not be proven");
                 result["guardBefore"] = await RuntimeSafetyGuardEvidenceOnMainThreadAsync(operations, "runtime-unselected guard before");
                 result["playGuardBefore"] = await RuntimeSafetyPlayGuardEvidenceOnMainThreadAsync(operations, "runtime-unselected play guard before");
+                result["autoPlayGuardBefore"] = await RuntimeSafetyAutoPlayGuardEvidenceOnMainThreadAsync(operations, "runtime-unselected autoplay guard before");
                 result["ownerCountsBefore"] = await RuntimeSafetyOwnerCountsOnMainThreadAsync(operations, "runtime-unselected owner counts before");
                 RuntimeSafetyGuardSnapshot guardBefore = RuntimeSafetyGuardSnapshot.From(result["guardBefore"]);
                 RuntimeSafetyPlayGuardSnapshot playGuardBefore = RuntimeSafetyPlayGuardSnapshot.From(result["playGuardBefore"]);
+                RuntimeSafetyAutoPlayGuardSnapshot autoPlayGuardBefore = RuntimeSafetyAutoPlayGuardSnapshot.From(result["autoPlayGuardBefore"]);
                 RuntimeSafetyOwnerCountsSnapshot ownersBefore = RuntimeSafetyOwnerCountsSnapshot.From(result["ownerCountsBefore"]);
                 await InvokeOnMainThreadWithTimeoutAsync(() =>
                 {
@@ -482,6 +519,8 @@ namespace FormsNativeSmoke.Run
                 }, "runtime-unselected repeated production Initialize", operations);
                 result["playGuardAfterReinit"] = await RuntimeSafetyPlayGuardEvidenceOnMainThreadAsync(operations, "runtime-unselected play guard after reinit");
                 RuntimeSafetyPlayGuardSnapshot playGuardAfterReinit = RuntimeSafetyPlayGuardSnapshot.From(result["playGuardAfterReinit"]);
+                result["autoPlayGuardAfterReinit"] = await RuntimeSafetyAutoPlayGuardEvidenceOnMainThreadAsync(operations, "runtime-unselected autoplay guard after reinit");
+                RuntimeSafetyAutoPlayGuardSnapshot autoPlayGuardAfterReinit = RuntimeSafetyAutoPlayGuardSnapshot.From(result["autoPlayGuardAfterReinit"]);
                 result["ownerCountsAfterReinit"] = await RuntimeSafetyOwnerCountsOnMainThreadAsync(operations, "runtime-unselected owner counts after reinit");
                 RuntimeSafetyOwnerCountsSnapshot ownersAfterReinit = RuntimeSafetyOwnerCountsSnapshot.From(result["ownerCountsAfterReinit"]);
 
@@ -498,7 +537,7 @@ namespace FormsNativeSmoke.Run
                 result["encounter"] = encounter.Id.Entry;
 
                 Task<RunState> startRun = await InvokeOnMainThreadWithTimeoutAsync(
-                    () => game.StartNewSingleplayerRun(character, shouldSave: false, acts, Array.Empty<ModifierModel>(), FixedSeed, GameMode.Custom, ascensionLevel: 0),
+                    () => game.StartNewSingleplayerRun(Player.CreateForNewRun(character, SaveManager.Instance.GenerateUnlockStateFromProgress(), 1UL), shouldSave: false, acts, Array.Empty<ModifierModel>(), FixedSeed, GameMode.Standard, isCustomGame: true, ascensionLevel: 0),
                     "runtime-unselected start ordinary run", operations);
                 await AwaitOperationWithTimeoutAsync(startRun, TimeSpan.FromSeconds(RuntimeSafetyRunTimeoutSeconds), "runtime-unselected run creation", terminalOnFailure: true, detachedOperations: operations);
                 await WaitForConditionWithTimeoutAsync(game, () => runManager.IsInProgress && runManager.DebugOnlyGetState()?.Players.Count > 0, TimeSpan.FromSeconds(RuntimeSafetyRunTimeoutSeconds), "runtime-unselected run setup", operations);
@@ -532,10 +571,11 @@ namespace FormsNativeSmoke.Run
                     throw new InvalidOperationException("Unselected run unexpectedly created Forms carrier/effect powers");
 
                 await RuntimeSafetyEnsureEnergyAsync(player, operations, "runtime-unselected energy fixture");
-                // The real CardModel instances and their hand placement must exist BEFORE Shutdown;
-                // after the bridge is gone only the already-prepared PlayCardAction is enqueued.
+                // Prepare actual cards and hand placement before Shutdown. Manual controls use
+                // their real PlayCardAction; the automatic control calls the native CardCmd path.
                 RuntimeSafetyPreparedCard strikePrepared = await RuntimeSafetyPrepareCardAsync(player, target, RuntimeSafetyStrikeEntry, operations, "runtime-unselected prepare strike");
                 RuntimeSafetyPreparedCard tranquilityPrepared = await RuntimeSafetyPrepareCardAsync(player, target, RuntimeSafetyTranquilityEntry, operations, "runtime-unselected prepare tranquility");
+                CardModel autoPlayCard = await RuntimeSafetyCreateCardAsync(player, RuntimeSafetyStrikeEntry, operations, "runtime-unselected prepare automatic strike");
                 RuntimeSafetyExpectedDamage expectedStrike = await RuntimeSafetyExpectedStrikeDamageAsync(player, strikePrepared.BaseDamage, operations);
                 result["strikeExpectedDamage"] = expectedStrike.Expected;
                 result["strikeExpectedEvidence"] = new Dictionary<string, object?>
@@ -556,21 +596,27 @@ namespace FormsNativeSmoke.Run
                 result["unavailableReason"] = FormStanceWatcherBridge.UnavailableReason;
                 result["guardAfterShutdown"] = await RuntimeSafetyGuardEvidenceOnMainThreadAsync(operations, "runtime-unselected guard after");
                 result["playGuardAfterShutdown"] = await RuntimeSafetyPlayGuardEvidenceOnMainThreadAsync(operations, "runtime-unselected play guard after shutdown");
+                result["autoPlayGuardAfterShutdown"] = await RuntimeSafetyAutoPlayGuardEvidenceOnMainThreadAsync(operations, "runtime-unselected autoplay guard after shutdown");
                 result["ownerCountsAfterShutdown"] = await RuntimeSafetyOwnerCountsOnMainThreadAsync(operations, "runtime-unselected owner counts after");
                 RuntimeSafetyGuardSnapshot guardAfter = RuntimeSafetyGuardSnapshot.From(result["guardAfterShutdown"]);
                 RuntimeSafetyPlayGuardSnapshot playGuardAfterShutdown = RuntimeSafetyPlayGuardSnapshot.From(result["playGuardAfterShutdown"]);
+                RuntimeSafetyAutoPlayGuardSnapshot autoPlayGuardAfterShutdown = RuntimeSafetyAutoPlayGuardSnapshot.From(result["autoPlayGuardAfterShutdown"]);
                 RuntimeSafetyOwnerCountsSnapshot ownersAfter = RuntimeSafetyOwnerCountsSnapshot.From(result["ownerCountsAfterShutdown"]);
                 bool beforeOwnerCountsHealthy = ownersBefore.Forms >= 0 && ownersBefore.Bridge >= 0
-                    && ownersBefore.Safety == 2 && ownersBefore.Forms > 0 && ownersBefore.Bridge > 0;
+                    && ownersBefore.Safety == 3 && ownersBefore.Forms > 0 && ownersBefore.Bridge > 0;
                 bool afterOwnerCountsHealthy = ownersAfter.Forms == 0 && ownersAfter.Bridge == 0
-                    && ownersAfter.Safety == 2;
+                    && ownersAfter.Safety == 3;
                 bool playGuardPassed = playGuardBefore.MatchesProof && playGuardAfterReinit.MatchesProof
                     && playGuardAfterShutdown.MatchesProof
                     && string.Equals(playGuardBefore.PlayMethodIdentity, playGuardAfterReinit.PlayMethodIdentity, StringComparison.Ordinal)
                     && string.Equals(playGuardBefore.PlayMethodIdentity, playGuardAfterShutdown.PlayMethodIdentity, StringComparison.Ordinal);
+                bool autoPlayGuardPassed = autoPlayGuardBefore.MatchesProof && autoPlayGuardAfterReinit.MatchesProof
+                    && autoPlayGuardAfterShutdown.MatchesProof
+                    && string.Equals(autoPlayGuardBefore.MethodIdentity, autoPlayGuardAfterReinit.MethodIdentity, StringComparison.Ordinal)
+                    && string.Equals(autoPlayGuardBefore.MethodIdentity, autoPlayGuardAfterShutdown.MethodIdentity, StringComparison.Ordinal);
                 bool afterReinitOwnerCountsHealthy = ownersAfterReinit.Forms == ownersBefore.Forms
                     && ownersAfterReinit.Bridge == ownersBefore.Bridge
-                    && ownersAfterReinit.Safety == 2;
+                    && ownersAfterReinit.Safety == 3;
                 result["ownerCountsBeforeHealthy"] = beforeOwnerCountsHealthy;
                 result["ownerCountsAfterReinitHealthy"] = afterReinitOwnerCountsHealthy;
                 result["ownerCountsBeforeForms"] = ownersBefore.Forms;
@@ -578,10 +624,12 @@ namespace FormsNativeSmoke.Run
                 result["ownerCountsBeforeSafety"] = ownersBefore.Safety;
                 result["ownerCountsAfterShutdownHealthy"] = afterOwnerCountsHealthy;
                 result["playGuardPassed"] = playGuardPassed;
+                result["autoPlayGuardPassed"] = autoPlayGuardPassed;
                 bool guardPassed = guardBefore.MatchesProof && guardAfter.MatchesProof
                     && string.Equals(guardBefore.RemoveMethodIdentity, guardAfter.RemoveMethodIdentity, StringComparison.Ordinal)
                     && guardBefore.PrefixCount == 1 && guardAfter.PrefixCount == 1
-                    && playGuardPassed && beforeOwnerCountsHealthy && afterReinitOwnerCountsHealthy && afterOwnerCountsHealthy;
+                    && playGuardPassed && autoPlayGuardPassed
+                    && beforeOwnerCountsHealthy && afterReinitOwnerCountsHealthy && afterOwnerCountsHealthy;
                 result["guardPassed"] = guardPassed;
                 if (!guardPassed)
                     throw new InvalidOperationException("Stable guard owner did not survive the ordinary run teardown");
@@ -590,6 +638,19 @@ namespace FormsNativeSmoke.Run
                 result["strikeProbe"] = strikeRun.ToJson();
                 if (!strikeRun.Passed)
                     throw new InvalidOperationException("Native WATCHER_STRIKE_P did not complete: " + strikeRun.Failure);
+
+                decimal autoPlayBaseDamage = await InvokeOnMainThreadWithTimeoutAsync(
+                    () => autoPlayCard.DynamicVars.Damage.BaseValue, "runtime-unselected automatic Strike base damage", operations);
+                RuntimeSafetyExpectedDamage expectedAutoPlay = await RuntimeSafetyExpectedStrikeDamageAsync(
+                    player, autoPlayBaseDamage, operations);
+                if (expectedAutoPlay.Evidence.Unexpected.Length != 0)
+                    throw new InvalidOperationException("Unexpected powers invalidate automatic Strike expectation");
+                Dictionary<string, object?> autoPlayProbe = await RuntimeSafetyAutoPlayProbeAsync(
+                    player, target, autoPlayCard, RuntimeSafetyAutoPlayExpectation.Played,
+                    operations, finalExpectedRejectionRoots, "runtime-unselected automatic strike", expectedAutoPlay.Expected);
+                result["autoPlayProbe"] = autoPlayProbe;
+                if (autoPlayProbe["passed"] is not true)
+                    throw new InvalidOperationException("Native automatic Strike did not play: " + autoPlayProbe["failure"]);
 
                 RuntimeSafetyPreparedCardRun tranquilityRun = await RuntimeSafetyPlayPreparedCardAsync(runManager, player, target, tranquilityPrepared, unobservedFaults, faultsAtStart, operations, "runtime-unselected-native-tranquility");
                 result["tranquilityProbe"] = tranquilityRun.ToJson();
@@ -607,7 +668,7 @@ namespace FormsNativeSmoke.Run
                 int strikeDamage = TargetDamageTaken(strikeRun.Before, strikeRun.After);
                 bool strikePassed = strikeRun.Passed && strikeDamage == (int)expectedStrike.Expected;
                 bool tranquilityPassed = tranquilityRun.Passed && stanceChangedToCalm;
-                bool allPassed = strikePassed && tranquilityPassed && guardPassed;
+                bool allPassed = strikePassed && tranquilityPassed && guardPassed && autoPlayProbe["passed"] is true;
                 result["passed"] = allPassed;
                 result["status"] = allPassed ? "passed" : "failed";
                 if (!allPassed)
@@ -688,6 +749,11 @@ namespace FormsNativeSmoke.Run
             List<DetachedOperation> operations,
             string description)
             => InvokeOnMainThreadWithTimeoutAsync(RuntimeSafetyPlayGuardEvidence, description, operations);
+
+        private static Task<Dictionary<string, object?>> RuntimeSafetyAutoPlayGuardEvidenceOnMainThreadAsync(
+            List<DetachedOperation> operations,
+            string description)
+            => InvokeOnMainThreadWithTimeoutAsync(RuntimeSafetyAutoPlayGuardEvidence, description, operations);
 
         private static Task<Dictionary<string, object?>> RuntimeSafetyOwnerCountsOnMainThreadAsync(
             List<DetachedOperation> operations,
@@ -795,11 +861,12 @@ namespace FormsNativeSmoke.Run
             catch (Exception exception)
             {
                 evidence.SubmitException = exception.ToString();
-                evidence.Settled = true;
+                evidence.FaultRoot = exception;
+                evidence.TimedOut = exception is TimeoutException or MainThreadGateException { Phase: "timeout" };
+                evidence.Settled = !evidence.TimedOut;
                 evidence.SynchronousSubmissionFailure = true;
                 RuntimeSafetyRecordExpectedRoot(exception, expectedRejections);
             }
-            evidence.ExpectedRejection = evidence.HasFormsUnavailableRestartText();
             return evidence;
         }
 
@@ -819,11 +886,12 @@ namespace FormsNativeSmoke.Run
             catch (Exception exception)
             {
                 evidence.SubmitException = exception.ToString();
-                evidence.Settled = true;
+                evidence.FaultRoot = exception;
+                evidence.TimedOut = exception is TimeoutException or MainThreadGateException { Phase: "timeout" };
+                evidence.Settled = !evidence.TimedOut;
                 evidence.SynchronousSubmissionFailure = true;
                 RuntimeSafetyRecordExpectedRoot(exception, expectedRejections);
             }
-            evidence.ExpectedRejection = evidence.HasFormsUnavailableRestartText();
             return evidence;
         }
 
@@ -852,11 +920,12 @@ namespace FormsNativeSmoke.Run
             }
 
             evidence.Settled = task.IsCompleted;
-            if (task.IsFaulted && task.Exception != null)
+            if (task.IsFaulted && task.Exception is AggregateException fault)
             {
                 evidence.Faulted = true;
-                evidence.Exception = task.Exception.ToString();
-                RuntimeSafetyRecordExpectedRoot(task.Exception, expectedRejections);
+                evidence.Exception = fault.ToString();
+                evidence.FaultRoot = fault;
+                RuntimeSafetyRecordExpectedRoot(fault, expectedRejections);
             }
             else if (task.IsCanceled)
             {
@@ -1039,9 +1108,275 @@ namespace FormsNativeSmoke.Run
             return new RuntimeSafetyMultiplierEvidence(multiplier, additive, contributors.ToArray(), unexpected.ToArray());
         }
 
-        private static async Task<RuntimeSafetyPreparedCard> RuntimeSafetyPrepareCardAsync(
+        private enum RuntimeSafetyAutoPlayExpectation
+        {
+            Rejected,
+            Played,
+            DeadOwnerNoOp
+        }
+
+        private static async Task<Dictionary<string, object?>> RuntimeSafetyAutoPlayProbeAsync(
             Player player,
             Creature? target,
+            CardModel card,
+            RuntimeSafetyAutoPlayExpectation expectation,
+            List<DetachedOperation> operations,
+            List<Exception> expectedRejections,
+            string description,
+            decimal? expectedDamage = null)
+        {
+            const string command = "CardCmd.AutoPlay(ThrowingPlayerChoiceContext, actual WATCHER_STRIKE_P, real enemy, Default, false, true)";
+            var probe = new Dictionary<string, object?>
+            {
+                ["command"] = command,
+                ["expectation"] = expectation.ToString(),
+                ["passed"] = false,
+                ["afterPending"] = true
+            };
+            int? originalHp = null;
+            bool restoreAllowed = true;
+            try
+            {
+                if (expectation == RuntimeSafetyAutoPlayExpectation.DeadOwnerNoOp)
+                {
+                    originalHp = await InvokeOnMainThreadWithTimeoutAsync(() => player.Creature.CurrentHp,
+                        description + " fixture HP before", operations);
+                    if (originalHp.Value <= 0)
+                        throw new InvalidOperationException("Dead-owner fixture requires an initially living owner");
+                    await InvokeOnMainThreadWithTimeoutAsync(() =>
+                    {
+                        // Change only HP, not the combat lifetime/death pipeline. The snapshot below
+                        // must prove this remains a selected, unavailable, current LIVE combat.
+                        player.Creature.SetCurrentHpInternal(0m);
+                        return true;
+                    }, description + " fixture set dead owner", operations);
+                }
+
+                RuntimeSafetyAutoPlaySnapshot before = await InvokeOnMainThreadWithTimeoutAsync(
+                    () => RuntimeSafetyCaptureAutoPlaySnapshot(player, target, card), description + " before", operations);
+                probe["before"] = before.State;
+                bool deadOwner = expectation == RuntimeSafetyAutoPlayExpectation.DeadOwnerNoOp;
+                bool selected = expectation != RuntimeSafetyAutoPlayExpectation.Played;
+                if (before.State["combatCurrentLive"] is not true || before.State["combatOverOrEnding"] is not false
+                    || before.State["formBridgeAvailable"] is not false
+                    || before.State["playerDead"] is not bool wasDead || wasDead != deadOwner
+                    || before.State["formModeSelected"] is not bool wasSelected || wasSelected != selected
+                    || before.State["selectedFormsCombatUnavailable"] is not bool unavailable || unavailable != selected
+                    || before.CardPile != PileType.Hand)
+                    throw new InvalidOperationException("Automatic command fixture does not prove the requested live selected/dead/hand preconditions");
+                if (!selected && (!expectedDamage.HasValue || expectedDamage.Value <= 0m))
+                    throw new InvalidOperationException("Automatic positive control needs a positive native damage expectation");
+
+                // No direct prefix invocation, reflection shortcut, or synthetic completed Task.
+                RuntimeSafetyCommandEvidence evidence = await CaptureRuntimeCommandAsync(
+                    () => CardCmd.AutoPlay(new ThrowingPlayerChoiceContext(), card, target,
+                        AutoPlayType.Default, skipXCapture: false, skipCardPileVisuals: true),
+                    description, operations, expectedRejections);
+                probe = RuntimeSafetyProbeJson(command, before.State, evidence);
+                probe["expectation"] = expectation.ToString();
+                probe["passed"] = false;
+                restoreAllowed = evidence.Settled;
+                if (!evidence.Settled)
+                {
+                    probe["failure"] = "automatic command did not settle; do not read after or restore/reuse the combat";
+                    return probe;
+                }
+
+                RuntimeSafetyAutoPlaySnapshot after = await InvokeOnMainThreadWithTimeoutAsync(
+                    () => RuntimeSafetyCaptureAutoPlaySnapshot(player, target, card), description + " after", operations);
+                probe["after"] = after.State;
+                probe["afterPending"] = false;
+                var history = new BindingLossCardHistoryEvidence(
+                    RuntimeSafetyStrikeEntry, before.State["cardTypeFullName"]?.ToString() ?? "unknown",
+                    before.State["cardInstanceIdentity"]?.ToString() ?? "unknown", true,
+                    before.CardHistory.StartedCount, after.CardHistory.StartedCount,
+                    before.CardHistory.FinishedCount, after.CardHistory.FinishedCount);
+                probe["actualCardHistory"] = history.ToJson();
+                bool historyUnchanged = before.CardHistory == after.CardHistory
+                    && before.TotalStarted == after.TotalStarted && before.TotalFinished == after.TotalFinished
+                    && before.AutoStarted == after.AutoStarted && before.AutoFinished == after.AutoFinished
+                    && before.HistoryEntries.SequenceEqual(after.HistoryEntries, ReferenceEqualityComparer.Instance);
+                bool pilesUnchanged = RuntimeSafetyPileReferencesUnchanged(before.Piles, after.Piles)
+                    && before.CardPile == after.CardPile;
+                bool creaturesUnchanged = RuntimeSafetyCreatureSnapshotsUnchanged(before.State, after.State);
+                bool historyAdvanced = after.CardHistory.StartedCount > before.CardHistory.StartedCount
+                    && after.CardHistory.FinishedCount > before.CardHistory.FinishedCount
+                    && after.AutoStarted > before.AutoStarted && after.AutoFinished > before.AutoFinished;
+                bool currentLiveAfter = after.State["combatCurrentLive"] is true
+                    && after.State["combatOverOrEnding"] is false;
+                bool completed = evidence.Submitted && evidence.Completed && !evidence.Faulted
+                    && !evidence.Cancelled && !evidence.TimedOut && !evidence.SynchronousSubmissionFailure;
+                probe["historyUnchanged"] = historyUnchanged;
+                probe["pilesUnchanged"] = pilesUnchanged;
+                probe["creaturesUnchanged"] = creaturesUnchanged;
+                probe["automaticHistoryAdvanced"] = historyAdvanced;
+                probe["currentLiveAfter"] = currentLiveAfter;
+
+                bool passed;
+                if (expectation == RuntimeSafetyAutoPlayExpectation.Played)
+                {
+                    bool playerUnchanged = RuntimeSafetySnapshotsUnchanged(before.State, after.State)
+                        && !PlayerHpOrBlockChanged(before.State, after.State);
+                    int actualDamage = TargetDamageTaken(before.State, after.State);
+                    bool cardReachedResultPile = after.CardPile is PileType.Discard or PileType.Exhaust;
+                    bool noFormsEffects = ReadStringArray(after.State, "formCarrierTypes").Length == 0
+                        && ReadStringArray(after.State, "formEffectTypes").Length == 0;
+                    passed = completed && currentLiveAfter && historyAdvanced && cardReachedResultPile
+                        && playerUnchanged && noFormsEffects && actualDamage == expectedDamage.Value;
+                    probe["expectedDamage"] = expectedDamage;
+                    probe["actualDamage"] = actualDamage;
+                    probe["playerStateUnchanged"] = playerUnchanged;
+                    probe["cardReachedResultPile"] = cardReachedResultPile;
+                    probe["noFormsEffects"] = noFormsEffects;
+                    probe["stateUnchanged"] = playerUnchanged && creaturesUnchanged && historyUnchanged && pilesUnchanged;
+                    probe["markerPreserved"] = ReadStringArray(after.State, "ownerPowerRawMarkerFullNames")
+                        .Contains(WatcherWrathMarkerFullName);
+                }
+                else
+                {
+                    RuntimeSafetyProbeEvidence unchanged = RuntimeSafetyFinalizeProbe(
+                        probe, before.State, after.State, requireMarkerPreserved: true);
+                    bool stateUnchanged = unchanged.Passed && creaturesUnchanged && historyUnchanged && pilesUnchanged;
+                    bool expectedOutcome = deadOwner ? completed
+                        : evidence.Submitted && evidence.Faulted && !evidence.SynchronousSubmissionFailure
+                            && evidence.ExpectedRejection;
+                    passed = expectedOutcome && stateUnchanged && currentLiveAfter
+                        && after.State["playerDead"] is bool isDead && isDead == deadOwner;
+                    probe["stateUnchanged"] = stateUnchanged;
+                }
+                probe["passed"] = passed;
+                probe["failure"] = passed ? null : "automatic command outcome/history/piles/creature/resource evidence did not match " + expectation;
+            }
+            catch (Exception exception)
+            {
+                if (exception is TimeoutException or MainThreadGateException { Phase: "timeout" })
+                    restoreAllowed = false;
+                probe["passed"] = false;
+                probe["failure"] = exception.ToString();
+            }
+            finally
+            {
+                if (originalHp.HasValue)
+                {
+                    probe["fixtureOriginalHp"] = originalHp.Value;
+                    probe["fixtureRestored"] = false;
+                    if (restoreAllowed)
+                    {
+                        try
+                        {
+                            bool restored = await InvokeOnMainThreadWithTimeoutAsync(() =>
+                            {
+                                player.Creature.SetCurrentHpInternal(originalHp.Value);
+                                return player.Creature.CurrentHp == originalHp.Value && !player.Creature.IsDead;
+                            }, description + " restore fixture HP", operations);
+                            probe["fixtureRestored"] = restored;
+                            if (!restored)
+                            {
+                                probe["passed"] = false;
+                                probe["failure"] = AppendFailure(probe["failure"]?.ToString(), "dead-owner fixture HP restoration failed");
+                            }
+                        }
+                        catch (Exception exception)
+                        {
+                            probe["passed"] = false;
+                            probe["failure"] = AppendFailure(probe["failure"]?.ToString(), "dead-owner fixture restore: " + exception);
+                        }
+                    }
+                    else
+                    {
+                        probe["passed"] = false;
+                        probe["fixtureRestoreSkipped"] = "pending operation; defer to bounded drain/cleanup";
+                    }
+                }
+            }
+            return probe;
+        }
+
+        private static RuntimeSafetyAutoPlaySnapshot RuntimeSafetyCaptureAutoPlaySnapshot(
+            Player player, Creature? target, CardModel card)
+        {
+            PlayerCombatState combat = player.PlayerCombatState
+                ?? throw new InvalidOperationException("Automatic command snapshot has no player combat state");
+            if (!ReferenceEquals(card.Owner, player) || target == null)
+                throw new InvalidOperationException("Automatic command requires the actual owner and target");
+            Dictionary<string, object?> state = RuntimeSafetyFullSnapshot(player, target);
+            var piles = combat.AllPiles.ToDictionary(pile => pile.Type, pile => pile.Cards.ToArray());
+            state["allCardPiles"] = piles.ToDictionary(pair => pair.Key.ToString(), pair => pair.Value
+                .Select(item => item.Id.Entry + "@" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(item).ToString("x8", CultureInfo.InvariantCulture)).ToArray());
+            state["cardPile"] = card.Pile?.Type.ToString() ?? "none";
+            state["cardInstanceIdentity"] = BindingLossCardInstanceIdentity(card);
+            state["cardTypeFullName"] = card.GetType().FullName ?? card.GetType().Name;
+            CombatManager manager = CombatManager.Instance;
+            state["combatCurrentLive"] = manager.IsCurrentLiveCombat(manager.CurrentCombatId)
+                && ReferenceEquals(player.Creature.CombatState, manager.DebugOnlyGetState());
+            state["combatOverOrEnding"] = manager.IsOverOrEnding;
+            state["selectedFormsCombatUnavailable"] = FormStanceMode.IsSelectedFormsCombatUnavailable(
+                card.CombatState ?? player.Creature.CombatState);
+            BindingLossCardReferenceCounts cardHistory = ReadBindingLossCardReferenceCounts(card);
+            int totalStarted = manager.History.CardPlaysStarted.Count();
+            int totalFinished = manager.History.CardPlaysFinished.Count();
+            int autoStarted = manager.History.CardPlaysStarted.Count(entry => ReferenceEquals(entry.CardPlay.Card, card) && entry.CardPlay.IsAutoPlay);
+            int autoFinished = manager.History.CardPlaysFinished.Count(entry => ReferenceEquals(entry.CardPlay.Card, card) && entry.CardPlay.IsAutoPlay);
+            object[] historyEntries = manager.History.Entries.Cast<object>().ToArray();
+            state["totalHistoryEntries"] = historyEntries.Length;
+            state["totalCardPlaysStarted"] = totalStarted;
+            state["totalCardPlaysFinished"] = totalFinished;
+            state["automaticCardPlaysStarted"] = autoStarted;
+            state["automaticCardPlaysFinished"] = autoFinished;
+            return new RuntimeSafetyAutoPlaySnapshot(state, piles, card.Pile?.Type, cardHistory,
+                totalStarted, totalFinished, autoStarted, autoFinished, historyEntries);
+        }
+
+        private static bool RuntimeSafetyPileReferencesUnchanged(
+            Dictionary<PileType, CardModel[]> before, Dictionary<PileType, CardModel[]> after)
+        {
+            if (before.Count != after.Count)
+                return false;
+            foreach (KeyValuePair<PileType, CardModel[]> pair in before)
+            {
+                if (!after.TryGetValue(pair.Key, out CardModel[]? cards) || pair.Value.Length != cards.Length)
+                    return false;
+                for (int index = 0; index < cards.Length; index++)
+                    if (!ReferenceEquals(pair.Value[index], cards[index]))
+                        return false;
+            }
+            return true;
+        }
+
+        private static bool RuntimeSafetyCreatureSnapshotsUnchanged(
+            Dictionary<string, object?> before, Dictionary<string, object?> after)
+        {
+            if (before["player"] is not CreatureEvidence beforePlayer || after["player"] is not CreatureEvidence afterPlayer
+                || before["target"] is not CreatureEvidence beforeTarget || after["target"] is not CreatureEvidence afterTarget
+                || before["enemies"] is not CreatureEvidence[] beforeEnemies || after["enemies"] is not CreatureEvidence[] afterEnemies
+                || beforeEnemies.Length != afterEnemies.Length)
+                return false;
+            return SameCreature(beforePlayer, afterPlayer) && SameCreature(beforeTarget, afterTarget)
+                && beforeEnemies.Zip(afterEnemies, SameCreature).All(same => same);
+
+            static bool SameCreature(CreatureEvidence left, CreatureEvidence right)
+                => left.CombatId == right.CombatId && left.Type == right.Type
+                    && left.CurrentHp == right.CurrentHp && left.MaxHp == right.MaxHp
+                    && left.Block == right.Block && left.IsDead == right.IsDead
+                    && left.PowerTypes.OrderBy(type => type, StringComparer.Ordinal)
+                        .SequenceEqual(right.PowerTypes.OrderBy(type => type, StringComparer.Ordinal))
+                    && left.PowerAmounts.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                        .SequenceEqual(right.PowerAmounts.OrderBy(pair => pair.Key, StringComparer.Ordinal));
+        }
+
+        private sealed record RuntimeSafetyAutoPlaySnapshot(
+            Dictionary<string, object?> State,
+            Dictionary<PileType, CardModel[]> Piles,
+            PileType? CardPile,
+            BindingLossCardReferenceCounts CardHistory,
+            int TotalStarted,
+            int TotalFinished,
+            int AutoStarted,
+            int AutoFinished,
+            object[] HistoryEntries);
+
+        private static async Task<CardModel> RuntimeSafetyCreateCardAsync(
+            Player player,
             string cardEntry,
             List<DetachedOperation> operations,
             string description)
@@ -1075,7 +1410,18 @@ namespace FormsNativeSmoke.Run
                 description + " verify card hand pile",
                 operations);
             if (!inHand)
-                throw new InvalidOperationException(cardEntry + " was not added to the hand before PlayCardAction creation");
+                throw new InvalidOperationException(cardEntry + " was not added to the hand before the command");
+            return card;
+        }
+
+        private static async Task<RuntimeSafetyPreparedCard> RuntimeSafetyPrepareCardAsync(
+            Player player,
+            Creature? target,
+            string cardEntry,
+            List<DetachedOperation> operations,
+            string description)
+        {
+            CardModel card = await RuntimeSafetyCreateCardAsync(player, cardEntry, operations, description);
             return await InvokeOnMainThreadWithTimeoutAsync(
                 () =>
                 {
@@ -1328,6 +1674,60 @@ namespace FormsNativeSmoke.Run
             return evidence;
         }
 
+        private static Dictionary<string, object?> RuntimeSafetyAutoPlayGuardEvidence()
+        {
+            var evidence = new Dictionary<string, object?>
+            {
+                ["owner"] = RuntimeSafetyOwner,
+                ["autoPlayMethodFound"] = false,
+                ["autoPlayMethodIdentity"] = null,
+                ["autoPlayPatchedBySafetyOwner"] = false,
+                ["prefixCount"] = 0,
+                ["prefixOwner"] = null,
+                ["prefixPatchType"] = null,
+                ["prefixMethodName"] = null,
+                ["targetDeclaringType"] = null,
+                ["targetMethodName"] = null,
+                ["targetReturnType"] = null,
+                ["targetIsStatic"] = false,
+                ["parameterTypes"] = Array.Empty<string>()
+            };
+            try
+            {
+                MethodInfo? autoPlay = typeof(CardCmd).GetMethod(nameof(CardCmd.AutoPlay),
+                    BindingFlags.Public | BindingFlags.Static, null, RuntimeSafetyAutoPlayParameterTypes, null);
+                evidence["autoPlayMethodFound"] = autoPlay != null;
+                if (autoPlay == null) return evidence;
+                evidence["autoPlayMethodIdentity"] = autoPlay.ToString();
+                evidence["targetDeclaringType"] = autoPlay.DeclaringType?.FullName;
+                evidence["targetMethodName"] = autoPlay.Name;
+                evidence["targetReturnType"] = autoPlay.ReturnType.FullName;
+                evidence["targetIsStatic"] = autoPlay.IsStatic;
+                evidence["parameterTypes"] = autoPlay.GetParameters()
+                    .Select(parameter => parameter.ParameterType.FullName ?? parameter.ParameterType.Name).ToArray();
+                HarmonyLib.Patches? info = Harmony.GetPatchInfo(autoPlay);
+                HarmonyLib.Patch[] prefixes = info?.Prefixes
+                    .Where(patch => string.Equals(patch.owner, RuntimeSafetyOwner, StringComparison.Ordinal)).ToArray()
+                    ?? Array.Empty<HarmonyLib.Patch>();
+                evidence["prefixCount"] = prefixes.Length;
+                if (prefixes.Length == 1)
+                {
+                    HarmonyLib.Patch prefix = prefixes[0];
+                    evidence["prefixOwner"] = prefix.owner;
+                    evidence["prefixPatchType"] = prefix.PatchMethod.DeclaringType?.FullName;
+                    evidence["prefixMethodName"] = prefix.PatchMethod.Name;
+                    evidence["autoPlayPatchedBySafetyOwner"] =
+                        string.Equals(prefix.PatchMethod.DeclaringType?.FullName, RuntimeSafetyGuardPrefixFullName, StringComparison.Ordinal)
+                        && string.Equals(prefix.PatchMethod.Name, RuntimeSafetyAutoPlayPrefixMethodName, StringComparison.Ordinal);
+                }
+            }
+            catch (Exception exception)
+            {
+                evidence["failure"] = exception.ToString();
+            }
+            return evidence;
+        }
+
         private static Dictionary<string, object?> RuntimeSafetyOwnerCounts()
         {
             var counts = new Dictionary<string, int>(StringComparer.Ordinal)
@@ -1347,6 +1747,8 @@ namespace FormsNativeSmoke.Run
                     foreach (HarmonyLib.Patch patch in info.Postfixes)
                         if (counts.ContainsKey(patch.owner)) counts[patch.owner]++;
                     foreach (HarmonyLib.Patch patch in info.Transpilers)
+                        if (counts.ContainsKey(patch.owner)) counts[patch.owner]++;
+                    foreach (HarmonyLib.Patch patch in info.Finalizers)
                         if (counts.ContainsKey(patch.owner)) counts[patch.owner]++;
                 }
             }
@@ -1419,16 +1821,11 @@ namespace FormsNativeSmoke.Run
             public bool Cancelled { get; set; }
             public bool Completed { get; set; }
             public bool SynchronousSubmissionFailure { get; set; }
-            public bool ExpectedRejection { get; set; }
+            public System.Exception? FaultRoot { get; set; }
+            public bool ExpectedRejection => Settled && !TimedOut && !Cancelled && !Completed
+                && BindingLossFaultMentionsFormsRestart(FaultRoot);
             public string? Exception { get; set; }
             public string? SubmitException { get; set; }
-
-            public bool HasFormsUnavailableRestartText()
-            {
-                string text = (Exception ?? "") + " " + (SubmitException ?? "");
-                return text.Contains("Forms unavailable", StringComparison.OrdinalIgnoreCase)
-                    && text.Contains("restart", StringComparison.OrdinalIgnoreCase);
-            }
 
             public Dictionary<string, object?> ToJson() => new()
             {
@@ -1533,11 +1930,36 @@ namespace FormsNativeSmoke.Run
                 && ParameterCount == 0;
         }
 
+        private sealed record RuntimeSafetyAutoPlayGuardSnapshot(string? MethodIdentity, bool MatchesProof)
+        {
+            public static RuntimeSafetyAutoPlayGuardSnapshot From(object? value)
+            {
+                if (value is not Dictionary<string, object?> evidence)
+                    return new RuntimeSafetyAutoPlayGuardSnapshot(null, false);
+                string? identity = evidence.TryGetValue("autoPlayMethodIdentity", out object? method) ? method?.ToString() : null;
+                bool proof = !evidence.ContainsKey("failure")
+                    && evidence.TryGetValue("autoPlayMethodFound", out object? found) && found is true
+                    && evidence.TryGetValue("autoPlayPatchedBySafetyOwner", out object? patched) && patched is true
+                    && evidence.TryGetValue("prefixCount", out object? count) && count is 1
+                    && evidence.TryGetValue("prefixOwner", out object? owner) && Equals(owner, RuntimeSafetyOwner)
+                    && evidence.TryGetValue("prefixPatchType", out object? prefixType) && Equals(prefixType, RuntimeSafetyGuardPrefixFullName)
+                    && evidence.TryGetValue("prefixMethodName", out object? prefixName) && Equals(prefixName, RuntimeSafetyAutoPlayPrefixMethodName)
+                    && evidence.TryGetValue("targetDeclaringType", out object? declaring) && Equals(declaring, RuntimeSafetyAutoPlayTargetDeclaringType)
+                    && evidence.TryGetValue("targetMethodName", out object? name) && Equals(name, nameof(CardCmd.AutoPlay))
+                    && evidence.TryGetValue("targetReturnType", out object? returns) && Equals(returns, typeof(Task).FullName)
+                    && evidence.TryGetValue("targetIsStatic", out object? isStatic) && isStatic is true
+                    && evidence.TryGetValue("parameterTypes", out object? parameters) && parameters is string[] types
+                    && types.SequenceEqual(RuntimeSafetyAutoPlayParameterTypes.Select(type => type.FullName), StringComparer.Ordinal)
+                    && !string.IsNullOrWhiteSpace(identity);
+                return new RuntimeSafetyAutoPlayGuardSnapshot(identity, proof);
+            }
+        }
+
         private sealed record RuntimeSafetyOwnerCountsSnapshot(int Forms, int Bridge, int Safety)
         {
             public static RuntimeSafetyOwnerCountsSnapshot From(object? value)
             {
-                if (value is not Dictionary<string, object?> counts)
+                if (value is not Dictionary<string, object?> counts || counts.ContainsKey("failure"))
                     return new RuntimeSafetyOwnerCountsSnapshot(-1, -1, -1);
                 return new RuntimeSafetyOwnerCountsSnapshot(Read(counts, RuntimeFormsOwner), Read(counts, RuntimeBridgeOwner), Read(counts, RuntimeSafetyOwner));
             }

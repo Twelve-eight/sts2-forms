@@ -4,13 +4,13 @@
   "author": "Twelve-eight",
   "description": "Optional stance-form custom run for the Watcher: Calm becomes Void and Serpent, Wrath becomes Demon and Reaper, Divinity becomes Echo and Celestial. Requires a compatible Watcher mod; when Watcher is absent the modifier is not offered. BaseLib required.",
   "version": "0.1.0",
-  "min_game_version": "0.111.0",
+  "min_game_version": "0.113.0",
   "has_pck": true,
   "has_dll": true,
   "dependencies": [
     {
       "id": "BaseLib",
-      "min_version": "3.4.5"
+      "min_version": "3.4.8"
     }
   ],
   "affects_gameplay": true

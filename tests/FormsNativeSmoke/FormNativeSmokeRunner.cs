@@ -21,6 +21,7 @@ using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Rooms;
+using MegaCrit.Sts2.Core.Saves;
 using Forms.FormsCode;
 
 namespace FormsNativeSmoke.Run;
@@ -564,12 +565,13 @@ internal static partial class FormNativeSmokeRunner
 
             Task startRun = await InvokeOnMainThreadWithTimeoutAsync(
                 () => NGame.Instance.StartNewSingleplayerRun(
-                    character,
+                    Player.CreateForNewRun(character, SaveManager.Instance.GenerateUnlockStateFromProgress(), 1UL),
                     shouldSave: false,
                     acts,
                     new[] { ModelDb.Modifier<FormStanceModifier>().ToMutable() },
                     FixedSeed,
-                    GameMode.Custom,
+                    GameMode.Standard,
+                    isCustomGame: true,
                     ascensionLevel: 0),
                 "start singleplayer run",
                 terminalOperations);
@@ -2218,12 +2220,13 @@ internal static partial class FormNativeSmokeRunner
 
             Task startRun = await InvokeOnMainThreadWithTimeoutAsync(
                 () => NGame.Instance.StartNewSingleplayerRun(
-                    character,
+                    Player.CreateForNewRun(character, SaveManager.Instance.GenerateUnlockStateFromProgress(), 1UL),
                     shouldSave: false,
                     acts,
                     new[] { ModelDb.Modifier<FormStanceModifier>().ToMutable() },
                     FixedSeed,
-                    GameMode.Custom,
+                    GameMode.Standard,
+                    isCustomGame: true,
                     ascensionLevel: 0),
                 "start singleplayer run",
                 terminalOperations);

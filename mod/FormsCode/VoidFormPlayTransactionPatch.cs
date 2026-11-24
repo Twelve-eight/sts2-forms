@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -50,6 +51,8 @@ internal static class VoidFormPlayTransaction
         internal bool Cancelled { get; set; }
         internal SpendToken? PreviousSpend { get; set; }
         internal bool SpendInvocationClosed { get; set; }
+        internal int? FreeXValue { get; set; }
+        internal int? FreeStarXValue { get; set; }
     }
 
     internal sealed class PlayState
@@ -179,6 +182,71 @@ internal static class VoidFormPlayTransaction
             && token.Reserved;
     }
 
+#if !SPIRE1_FORM_MOD || GODOT
+    // Only the actual SpendResources call site uses this adapter. Preview cost queries and
+    // nested/automatic payments retain the host's X rule and cannot borrow another token.
+    internal static int GetEnergyAmountToSpend(CardEnergyCost cost)
+    {
+        int amount = cost.GetAmountToSpend();
+        SpendToken? token = cost.CostsX ? CurrentFreeSpendForCost(cost) : null;
+        if (token == null)
+            return amount;
+
+        token.FreeXValue = amount;
+        return 0;
+    }
+
+    // SpendEnergy still stores the X value before invoking the real zero-payment hook.
+    // This changes its capture only, not the amount passed to History/LoseEnergy/Hook.
+    internal static void SetCapturedEnergyX(CardEnergyCost cost, int amount)
+    {
+        SpendToken? token = cost.CostsX ? CurrentFreeSpendForCost(cost) : null;
+        cost.CapturedXValue = token?.FreeXValue ?? amount;
+    }
+
+    internal static int GetStarAmountToSpend(CardModel card)
+    {
+        int amount = card.GetStarCostWithModifiers();
+        SpendToken? token = card.HasStarCostX ? CurrentFreeSpend(card) : null;
+        if (token == null)
+            return amount;
+
+        token.FreeStarXValue = amount;
+        return 0;
+    }
+
+    internal static void SetCapturedStars(CardModel card, int amount)
+    {
+        SpendToken? token = card.HasStarCostX ? CurrentFreeSpend(card) : null;
+        card.LastStarsSpent = token?.FreeStarXValue ?? amount;
+    }
+
+    private static SpendToken? CurrentFreeSpendForCost(CardEnergyCost cost)
+    {
+        SpendToken? token = CurrentSpend.Value;
+        return token != null && ReferenceEquals(token.Card.EnergyCost, cost)
+            ? CurrentFreeSpend(token.Card) : null;
+    }
+
+    private static SpendToken? CurrentFreeSpend(CardModel card)
+    {
+        SpendToken? token = CurrentSpend.Value;
+        if (token == null || !ReferenceEquals(token.Card, card)
+            || token.Cancelled || token.SpendCompleted || token.OnPlayStarted || !token.Reserved
+            || token.Action == null || token.Action.Closed
+            || !ReferenceEquals(token.Action.Spend, token) || token.PowerAtStart == null
+            || !token.PowerAtStart.IsReservationFor(token.Card, token)
+            || !token.Card.Owner.Creature.Powers.Contains(token.PowerAtStart)
+            || !token.PowerAtStart.TryModifyEnergyCostInCombatLate(token.Card, 0m, out decimal modified)
+            || modified != 0m)
+        {
+            return null;
+        }
+
+        return token;
+    }
+#endif
+
     internal static Task<(int, int)> ObserveSpendCompletion(Task<(int, int)> result, SpendToken token)
         => ObserveSpendCompletionAsync(result, token);
 
@@ -189,6 +257,15 @@ internal static class VoidFormPlayTransaction
         try
         {
             (int, int) resources = await result;
+#if !SPIRE1_FORM_MOD || GODOT
+            // A legitimate nested payment of this same object may have overwritten its X
+            // field while the outer energy hook awaited. The successful outer action owns
+            // its original capture; nested resources are never refunded or reclassified.
+            if (!token.Cancelled && token.FreeXValue is int captured)
+                token.Card.EnergyCost.CapturedXValue = captured;
+            if (!token.Cancelled && token.FreeStarXValue is int capturedStars)
+                token.Card.LastStarsSpent = capturedStars;
+#endif
             MarkSpendCompleted(token);
             return resources;
         }
@@ -732,6 +809,107 @@ internal static class VoidFormPlayTransaction
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
     }
 }
+
+#if !SPIRE1_FORM_MOD || GODOT
+/// <summary>
+/// Adapts the native energy/star X payment/capture calls, preserving the original async bodies.
+/// A missing or ambiguous call site throws during the ordinary all-or-nothing Forms scan.
+/// </summary>
+internal static class VoidFormXPaymentSites
+{
+    internal static MethodBase MoveNext(string name)
+    {
+        MethodInfo method = typeof(CardModel).GetMethod(
+            name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+            null, name == "SpendResources" ? Type.EmptyTypes : new[] { typeof(int) }, null)
+            ?? throw new MissingMethodException(typeof(CardModel).FullName, name);
+        Type state = method.GetCustomAttribute<AsyncStateMachineAttribute>()?.StateMachineType
+            ?? throw new InvalidOperationException($"{name} has no async state machine.");
+        return state.GetMethod("MoveNext", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            ?? throw new MissingMethodException(state.FullName, "MoveNext");
+    }
+
+    internal static IEnumerable<CodeInstruction> ReplaceCall(
+        IEnumerable<CodeInstruction> instructions, MethodInfo original, string replacement)
+    {
+        var code = new List<CodeInstruction>(instructions);
+        MethodInfo adapter = typeof(VoidFormPlayTransaction).GetMethod(
+            replacement, BindingFlags.Static | BindingFlags.NonPublic)
+            ?? throw new MissingMethodException(typeof(VoidFormPlayTransaction).FullName, replacement);
+        int matches = 0;
+        foreach (CodeInstruction instruction in code)
+        {
+            if ((instruction.opcode == OpCodes.Call || instruction.opcode == OpCodes.Callvirt)
+                && Equals(instruction.operand, original))
+            {
+                // Keep this very instruction's labels and exception blocks at the same boundary.
+                instruction.opcode = OpCodes.Call;
+                instruction.operand = adapter;
+                matches++;
+            }
+        }
+        if (matches != 1)
+            throw new InvalidOperationException($"Expected one {original.Name} payment site, found {matches}.");
+        return code;
+    }
+}
+
+[HarmonyPatch]
+internal static class VoidFormXPaymentAmountPatch
+{
+    [HarmonyTargetMethod]
+    private static MethodBase TargetMethod() => VoidFormXPaymentSites.MoveNext("SpendResources");
+
+    [HarmonyTranspiler]
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        => VoidFormXPaymentSites.ReplaceCall(instructions,
+            typeof(CardEnergyCost).GetMethod(nameof(CardEnergyCost.GetAmountToSpend), Type.EmptyTypes)
+                ?? throw new MissingMethodException(nameof(CardEnergyCost.GetAmountToSpend)),
+            nameof(VoidFormPlayTransaction.GetEnergyAmountToSpend));
+}
+
+[HarmonyPatch]
+internal static class VoidFormXPaymentCapturePatch
+{
+    [HarmonyTargetMethod]
+    private static MethodBase TargetMethod() => VoidFormXPaymentSites.MoveNext("SpendEnergy");
+
+    [HarmonyTranspiler]
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        => VoidFormXPaymentSites.ReplaceCall(instructions,
+            typeof(CardEnergyCost).GetProperty(nameof(CardEnergyCost.CapturedXValue))?.SetMethod
+                ?? throw new MissingMethodException(nameof(CardEnergyCost.CapturedXValue)),
+            nameof(VoidFormPlayTransaction.SetCapturedEnergyX));
+}
+
+[HarmonyPatch]
+internal static class VoidFormStarXPaymentAmountPatch
+{
+    [HarmonyTargetMethod]
+    private static MethodBase TargetMethod() => VoidFormXPaymentSites.MoveNext("SpendResources");
+
+    [HarmonyTranspiler]
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        => VoidFormXPaymentSites.ReplaceCall(instructions,
+            typeof(CardModel).GetMethod(nameof(CardModel.GetStarCostWithModifiers), Type.EmptyTypes)
+                ?? throw new MissingMethodException(nameof(CardModel.GetStarCostWithModifiers)),
+            nameof(VoidFormPlayTransaction.GetStarAmountToSpend));
+}
+
+[HarmonyPatch]
+internal static class VoidFormStarXPaymentCapturePatch
+{
+    [HarmonyTargetMethod]
+    private static MethodBase TargetMethod() => VoidFormXPaymentSites.MoveNext("SpendStars");
+
+    [HarmonyTranspiler]
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        => VoidFormXPaymentSites.ReplaceCall(instructions,
+            typeof(CardModel).GetProperty(nameof(CardModel.LastStarsSpent))?.SetMethod
+                ?? throw new MissingMethodException(nameof(CardModel.LastStarsSpent)),
+            nameof(VoidFormPlayTransaction.SetCapturedStars));
+}
+#endif
 
 /// <summary>
 /// Holds a per-card token across the actual asynchronous resource payment.

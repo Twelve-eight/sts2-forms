@@ -41,8 +41,8 @@ public sealed class FormStanceModifier : CustomModifierModel
 
     // Read-only playability query: CardModel.CanPlay dispatches Hook.ShouldPlay before SpendResources.
     // A selected live Forms run whose bridge is unavailable must report "not playable" without
-    // throwing into UI refresh paths. Real action rejection is installed separately on
-    // PlayCardAction.ExecuteAction by FormStanceSafetyGuard.
+    // throwing into UI refresh paths. Real manual and automatic actions are guarded separately
+    // on PlayCardAction.ExecuteAction and CardCmd.AutoPlay by FormStanceSafetyGuard.
     public override bool ShouldPlay(CardModel card, AutoPlayType autoPlayType)
     {
         return !FormStanceMode.IsSelectedFormsCombatUnavailable(card.CombatState);

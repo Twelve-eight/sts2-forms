@@ -17,9 +17,9 @@ namespace Forms.FormsCode;
 ///
 /// Lifecycle rule (round3): this owner publishes a hard unavailable state when its own patch scan
 /// is not fully successful, so a half-installed Forms can never publish a Bound bridge.
-/// Round18/r33: the process-lifetime FormStanceSafetyGuard is installed first and explicitly,
-/// installs exactly two prefixes (PowerCmd.Remove and PlayCardAction.ExecuteAction), is skipped
-/// by the ordinary scan, and is part of PatchesHealthy. It is not removed by Shutdown.
+/// The process-lifetime FormStanceSafetyGuard is installed first and explicitly, with prefixes
+/// on PowerCmd.Remove, PlayCardAction.ExecuteAction and CardCmd.AutoPlay. It is skipped by the
+/// ordinary scan and is part of PatchesHealthy. It is not removed by Shutdown.
 ///
 /// r41 (2026-10-06): when the legacy Spire1 assembly still compiles the same ten form models,
 /// FormSpire1CoexistenceGuard detects it (loaded assembly or already-discovered DLL metadata),
@@ -38,16 +38,17 @@ public partial class MainFile : Node
     // type, and this file imports both namespaces (CS0104).
     public static MegaCrit.Sts2.Core.Logging.Logger Logger { get; } = new(ModId, LogType.Generic);
 
-    private static readonly object PhaseLock = new();
+    private static object PhaseLock => FormStanceWatcherBridge.LifecycleLock;
     private static Harmony? _harmony;
     private static bool _patchesInstalled;
     private static bool _patchesHealthy;
     private static bool _processExitHooked;
+    private static volatile bool _ordinaryPatchesStopped;
 
     /// <summary>
     /// True only when every Forms-owned Harmony patch class was installed in this process and the
-    /// explicit safety owner still proves exactly one prefix on each of PowerCmd.Remove and
-    /// PlayCardAction.ExecuteAction. The Watcher bridge refuses to publish Bound while this is false.
+    /// explicit safety owner still proves exactly one prefix on each of PowerCmd.Remove,
+    /// PlayCardAction.ExecuteAction and CardCmd.AutoPlay. An unhealthy guard cannot publish Bound.
     /// </summary>
     public static bool PatchesHealthy
         => _patchesInstalled && _patchesHealthy && FormStanceSafetyGuard.IsInstalled;
@@ -76,6 +77,9 @@ public partial class MainFile : Node
             // guard reported "not detected" and normal Forms behavior continues.
             Logger.Error("[Forms] Spire1 coexistence guard threw " + e.GetType().Name + ": " + e.Message);
         }
+
+        if (_ordinaryPatchesStopped)
+            return; // Terminal/Shutdown is a process-lifetime sink, not a hot-reload entry.
 
         try
         {
@@ -115,7 +119,7 @@ public partial class MainFile : Node
     /// <summary>
     /// Scans only this assembly. Spire1's initializer never sees Forms types, and Forms never
     /// installs patches that belong to another mod. FormStanceSafetyGuard is explicitly installed
-    /// by Initialize (both safety prefixes) and skipped here so it is neither duplicated nor
+    /// by Initialize (all three safety prefixes) and skipped here so it is neither duplicated nor
     /// removed by this owner's UnpatchAll.
     ///
     /// Round3: all-or-nothing. A partial install rolls back this owner's patches, records the
@@ -125,7 +129,7 @@ public partial class MainFile : Node
     {
         lock (PhaseLock)
         {
-            if (_patchesInstalled)
+            if (_ordinaryPatchesStopped || _patchesInstalled)
                 return;
 
             var harmony = new Harmony(ModId);
@@ -145,6 +149,19 @@ public partial class MainFile : Node
                     failures.Add(type.Name + ": " + e.Message);
                     Logger.Error("[Forms] Harmony patch " + type.Name + " failed: " + e.Message);
                 }
+                // Harmony invokes target resolvers/transpilers synchronously. The shared lock
+                // is reentrant, so a callback can close Forms while this scan is in flight.
+                if (_ordinaryPatchesStopped)
+                {
+                    StopOrdinaryPatches();
+                    return;
+                }
+            }
+
+            if (_ordinaryPatchesStopped)
+            {
+                StopOrdinaryPatches();
+                return;
             }
 
             if (failures.Count != 0)
@@ -190,7 +207,7 @@ public partial class MainFile : Node
     {
         lock (PhaseLock)
         {
-            if (_processExitHooked)
+            if (_ordinaryPatchesStopped || _processExitHooked)
                 return;
             try
             {
@@ -200,6 +217,29 @@ public partial class MainFile : Node
             catch (Exception e)
             {
                 Logger.Error("[Forms] ProcessExit subscription failed: " + e.Message);
+            }
+        }
+    }
+
+    internal static void StopOrdinaryPatches()
+    {
+        // The bridge uses the same lock, so Terminal cannot invert the initializer lock order.
+        lock (PhaseLock)
+        {
+            _ordinaryPatchesStopped = true;
+            _patchesInstalled = false;
+            _patchesHealthy = false;
+            try
+            {
+                (_harmony ?? new Harmony(ModId)).UnpatchAll(ModId);
+            }
+            catch (Exception error)
+            {
+                Logger.Error("[Forms] own patch removal failed: " + error.Message);
+            }
+            finally
+            {
+                _harmony = null;
             }
         }
     }
@@ -227,18 +267,7 @@ public partial class MainFile : Node
                 Logger.Error("[Forms] bridge shutdown failed: " + e.Message);
             }
 
-            try
-            {
-                _harmony?.UnpatchAll(ModId);
-            }
-            catch (Exception e)
-            {
-                Logger.Error("[Forms] own patch removal failed: " + e.Message);
-            }
-
-            _harmony = null;
-            _patchesInstalled = false;
-            _patchesHealthy = false;
+            StopOrdinaryPatches();
 
             if (_processExitHooked)
             {

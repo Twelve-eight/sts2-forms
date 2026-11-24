@@ -45,14 +45,14 @@
 3. 从已加载 Watcher 的 `Location` 读字节并 `Assembly.Load(byte[])`, 造出同 simple-name
    不同身份的程序集; 等真实主线程 pump 帧消费 `AssemblyLoad` 通知, 核对 bridge 不再
    Available 且进入 Terminal (需要重启).
-4. 通过 Harmony 真实元数据核对 `Forms.FormStanceSafety` owner 在真实目标
-   `PowerCmd.Remove(PowerModel?)` 上精确 1 个 prefix, 并核对 prefix 的声明类型
-   `Forms.FormsCode.FormStanceSafetyGuard` 与方法名 `RemovePrefix`; 重复 `MainFile.Initialize()`
-   前后 target / patch type / declaring method / RemoveMethodIdentity 与数量均不变; 最后
-   `MainFile.Shutdown()` / `FormStanceWatcherBridge.Shutdown()` 各调用两次, 核对两个原 owner
-   (`Forms` / `Forms.FormStanceMode.Watcher`) 无残留 patch, 而 `Forms.FormStanceSafety` 作为
-   故意进程驻留 guard 仍存活且数量 1. 不直接调用 prefix 冒充安装. 该 guard 是进程寿命驻留,
-   不是可热卸载补丁; 不声称实机已验收.
+4. 通过 Harmony 真实元数据核对 `Forms.FormStanceSafety` 的三个精确目标：
+   `PowerCmd.Remove(PowerModel?)`、`PlayCardAction.ExecuteAction()`、六参 `CardCmd.AutoPlay`，
+   分别对应 `RemovePrefix`、`PlayPrefix`、`AutoPlayPrefix`，每目标恰 1 个、目标与 prefix 成对匹配。
+   Bound、Terminal、重复 Initialize、重复 Shutdown 均独立采样；在任何 Shutdown 前的 Terminal
+   及 Terminal 后再次 Initialize 都要求两个普通 owner（`Forms` / `Forms.FormStanceMode.Watcher`）的
+   所有 patch kind（含 Finalizer）为零；Shutdown 后再次核对。Safety 精确保留 3 个 prefix。
+   计数读取失败必须失败，不当作零残留；不直接调 prefix 冒充安装，不以 Shutdown 结果转授 Terminal。
+   这些是载体验收条件，不是真热卸载或本轮实机通过承诺。
 
 **诚实边界**: 第 3 项只证明"同名多程序集隔离"; 它不是真正的卸载或热替换验证.
 `Assembly.Load(byte[])` 的程序集无法从默认 load context 卸载, 因此副本会常驻,

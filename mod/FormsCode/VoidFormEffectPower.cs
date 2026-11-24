@@ -55,6 +55,7 @@ public sealed class VoidFormEffectPower : CustomPowerModel
         Data data = GetInternalData<Data>();
         if (card.Owner.Creature != Owner
             || (card.Pile?.Type != PileType.Hand && card.Pile?.Type != PileType.Play)
+            || card.Owner.PlayerCombatState?.Phase == PlayerTurnPhase.AutoPrePlay
             || data.consumed
             || data.pendingFreePlay != null
             || ReferenceEquals(data.blockedCard, card))
@@ -62,6 +63,14 @@ public sealed class VoidFormEffectPower : CustomPowerModel
             return true;
         }
 
+
+        // Non-manual payments must not borrow the preview discount. Auto-pre-play cost queries
+        // are excluded above too, so paid automatic effects cannot select an unaffordable card.
+        if (VoidFormPlayTransaction.HasCurrentSpendFor(card)
+            && !VoidFormPlayTransaction.IsCurrentSpendFor(card, this))
+        {
+            return true;
+        }
         // A different card cannot borrow this reservation. For the reserved card, a nested or
         // later SpendResources invocation must pay normally unless it is the exact invocation
         // that created the reservation. A post-payment cost query without an active invocation
@@ -76,8 +85,7 @@ public sealed class VoidFormEffectPower : CustomPowerModel
             return true;
         }
 
-        return VoidFormPlayTransaction.HasCurrentSpendFor(card)
-            && !VoidFormPlayTransaction.IsCurrentSpendFor(card, this);
+        return false;
     }
 
     public override bool TryModifyEnergyCostInCombatLate(CardModel card, decimal originalCost, out decimal modifiedCost)

@@ -26,6 +26,7 @@ public abstract class WatcherFormStancePower : FormsStancePower
         public int EnteredTurnNumber;
         public bool Applied;
         public bool Detaching;
+        public PlayerChoiceContext? EntryContext;
     }
 
     public abstract FormStanceKind Kind { get; }
@@ -56,6 +57,15 @@ public abstract class WatcherFormStancePower : FormsStancePower
         data.NativeMarker = marker;
     }
 
+    internal void BindEntryContext(PlayerChoiceContext context)
+    {
+        AssertMutable();
+        Data data = GetInternalData<Data>();
+        if (data.Applied || data.EntryContext != null)
+            throw new InvalidOperationException("Form entry context cannot be rebound");
+        data.EntryContext = context;
+    }
+
     public sealed override Task BeforeApplied(Creature target, decimal amount, Creature? applier, CardModel? cardSource)
     {
         if (!FormStanceMode.IsEnabled(target.Player))
@@ -72,30 +82,40 @@ public abstract class WatcherFormStancePower : FormsStancePower
         Data data = GetInternalData<Data>();
         if (data.Applied)
             return;
+        PlayerChoiceContext context = data.EntryContext
+            ?? throw new InvalidOperationException("Form entry requires a player-choice context");
+        data.EntryContext = null;
         data.Applied = true;
         Creature owner = Owner;
         data.EnteredRound = owner.CombatState?.RoundNumber ?? 0;
         // IncrementTurnNumber precedes all start hooks. It also distinguishes extra turns in one round.
         data.EnteredTurnNumber = owner.Player?.PlayerCombatState?.TurnNumber ?? 0;
-        (data.FirstEffect, data.SecondEffect) = CreateEffects();
+        (data.FirstEffect, data.SecondEffect) = CreateEffects(context);
         try
         {
-            if (!await ApplyEffect(data.FirstEffect, owner, cardSource))
+            if (!await ApplyEffect(context, data.FirstEffect, owner, cardSource))
             {
                 await RemoveEffects(owner, data);
                 return;
             }
-            if (!await ApplyEffect(data.SecondEffect, owner, cardSource))
+            if (!await ApplyEffect(context, data.SecondEffect, owner, cardSource))
                 await RemoveEffects(owner, data);
         }
-        catch
+        catch (Exception entryError)
         {
-            await RemoveEffects(owner, data);
+            try
+            {
+                await RemoveEffects(owner, data);
+            }
+            catch (Exception cleanupError)
+            {
+                throw new AggregateException("Form effects entry and cleanup both failed", entryError, cleanupError);
+            }
             throw;
         }
     }
 
-    private (PowerModel First, PowerModel Second) CreateEffects()
+    private (PowerModel First, PowerModel Second) CreateEffects(PlayerChoiceContext context)
     {
         switch (Kind)
         {
@@ -107,24 +127,33 @@ public abstract class WatcherFormStancePower : FormsStancePower
             case FormStanceKind.Wrath:
                 return (ModelDb.Power<DemonFormPower>().ToMutable(), ModelDb.Power<ReaperFormEffectPower>().ToMutable());
             case FormStanceKind.Divinity:
-                return (ModelDb.Power<EchoFormEffectPower>().ToMutable(), ModelDb.Power<CelestialFormPower>().ToMutable());
+                var celestial = (CelestialFormPower)ModelDb.Power<CelestialFormPower>().ToMutable();
+                celestial.BindEntryContext(context, this);
+                return (ModelDb.Power<EchoFormEffectPower>().ToMutable(), celestial);
             default:
                 throw new InvalidOperationException("Unknown form stance");
         }
     }
 
-    private async Task<bool> ApplyEffect(PowerModel effect, Creature owner, CardModel? source)
+    private async Task<bool> ApplyEffect(PlayerChoiceContext context, PowerModel effect, Creature owner, CardModel? source)
     {
         if (!IsCurrentEntry(owner) || CombatManager.Instance.IsEnding)
             return false;
         try
         {
-            await PowerCmd.Apply(new ThrowingPlayerChoiceContext(), effect, owner, 1m, owner, source, silent: true);
+            await PowerCmd.Apply(context, effect, owner, 1m, owner, source, silent: true);
         }
-        catch
+        catch (Exception applyError)
         {
-            if (owner.Powers.Contains(effect))
-                await PowerCmd.Remove(effect);
+            try
+            {
+                if (owner.Powers.Contains(effect))
+                    await PowerCmd.Remove(effect);
+            }
+            catch (Exception cleanupError)
+            {
+                throw new AggregateException("Form effect apply and cleanup both failed", applyError, cleanupError);
+            }
             throw;
         }
         // AfterRemoved may already have cleared the data references while Apply was suspended.
@@ -140,7 +169,7 @@ public abstract class WatcherFormStancePower : FormsStancePower
         return true;
     }
 
-    private bool IsCurrentEntry(Creature owner)
+    internal bool IsCurrentEntry(Creature owner)
     {
         Data data = GetInternalData<Data>();
         return !data.Detaching && owner.Powers.Contains(this) && data.NativeMarker != null

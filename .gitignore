@@ -53,3 +53,5 @@ temp/
 tmp/
 scratch/
 artifacts/
+workshop/content/
+*.sha256

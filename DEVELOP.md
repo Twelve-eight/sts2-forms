@@ -196,3 +196,136 @@ Forms 可选探测 `Spire1.Spire1Code.Interop.FormsCompatibilityEntryPoint.Dispa
 - r40 隔离实机证据为 `G:\omp works\.tmp\forms-independent-20261005\native-r40-effects-r40`, `native-r40-lifecycle-r40`, `native-r40-runtime-safety-r40`, `native-r40-unselected-r40`, `native-r40-shutdown-r40`, `native-r40-terminal-r40`, `native-r40-r8-startup-matrix-r40`; 这些场景均在 G: 无窗口客户端完成并通过控制器的 exit/log/config 门禁. 不将其扩大为 UI, 长战斗, 存档, 多人或性能验收.
 - 独立 Beta 目录 `G:\omp works\.tmp\forms-independent-20261005\Forms-Beta-20261005-r40` 与 zip 只含 `Forms.dll`, `Forms.pck`, `Forms.json`. zip SHA256 为 `187BAE55A0B8F7E31E0C9FE5775CDBBA45EA65364AE70E57FCAC0B59E116228B`; 逐成员证据见 `G:\omp works\.tmp\forms-independent-20261005\Forms-Beta-20261005-r40-evidence.json`.
 - 使用方式仍需兼容的 Watcher mod 才会提供形态入口; 缺 Watcher 不应被解释为 Forms DLL 加载失败. 本契约不承诺真正程序集热替换, 失效策略为 fail closed 并要求重启.
+
+## 2026-11-14 v0.113.0 兼容修复契约（离线已验证部分）
+
+本节覆盖本轮修复，不将旧 r40/r41 证据转授新字节。目标引擎 `v0.113.0 / 16ac0fe3`，参考 `sts2.dll` SHA256 `a6cc282c52b96ad2e01d5692b1144b33aa8e3ba4e969582f648ecb13b2f751d7`；当前 Watcher 是工坊 `0.10.11`，不是旧测试副本 `0.10.2`。本轮按用户顺序优先维护独立 Forms，后续是 Spire1。
+
+### 已落地的效果语义
+
+- **虚空手动费用边界**：只有该主人自己的手动费用机会。当前主人处于 `PlayerTurnPhase.AutoPrePlay` 时不提供手动预览折扣；真实支付没有匹配手动 action/reservation 时亦不提供折扣。正常 `Play` 的未消费机会仍显示免费，另一玩家的阶段不影响本玩家。原版 `WhisperingEarring` 是先 `CanPlay` 再 `SpendResources` 后 `AutoPlay` 的付费自动消费者，不能把其判成通用免费 AutoPlay。
+- **恶魔贡献跨自然归零**：自然减至零和显式清除不同。自然归零后新 Strength 聚合实例附着时立即继承已接受的本形态贡献账本，并订阅该实例的移除；不等下一回合/退出才发现。显式清除非零旧实例或继承后的新实例会终止旧贡献，不从之后无关力量再次扣除。形态 `Removed` 和 `AfterRemoved` 均退订主人新增力量事件，避免跨生命周期持有引用。
+- **天人可交互抽牌**：保留 `AfterApplied` 内“能量 → 抽牌 → 原生 AfterPowerAmountChanged”的顺序。桥接层使用已校验的 Watcher `RunWithHookContext` 包住完整 carrier Apply 任务；天人 effect 一次绑定该 entry 的 context 和精确 carrier，开始时取局部并清字段，首个资源副作用前验证 carrier 与原 marker 仍附着。缺 context/carrier 是调用契约错误，显式失败；已绑定但移除中的旧 entry 不再启动资源。克隆不继承两引用。
+- **选择暂停与清理**：`RunWithHookContext` 的返回是 pause-or-complete，不等于整个入场已完成；不得在返回后再等 paused body。完整 carrier Apply 的尾 hook 异常也由 bridge 的精确 carrier 清理覆盖；carrier 两级 catch 保留原 entry 错误及 cleanup 错误，不按类型误删新 entry。已启动 Draw 继续使用原局部 context；未启动 grant 则在 marker 或 carrier 的同步 RemoveInternal 后即拒绝，不能等延迟 AfterRemoved 才取消。真实多人队列/选择画面仍待实机。
+
+### 测试载体与分层证据
+
+五个原生测试开局点迁为 `Player.CreateForNewRun(character, SaveManager.Instance.GenerateUnlockStateFromProgress(), 1UL)`，`GameMode.Standard + isCustomGame:true`；保留原解锁查询、固定 seed、`shouldSave:false` 和选中/未选中 modifier 对照。
+
+- 官方 BaseLib 3.4.8（GitHub release digest `cee13455...7731`）下当前本体 Release 构建 0 warnings/0 errors；NativeSmoke 7 nullable warnings/0 errors，SaveGuard 0/0。构建未打包 PCK，不是发布。
+- 三个生产 IL 转换器对真实 0.113/Watcher 0.10.11 IL 运行，错常量/缺 grant/缺 Remove/错 marker local/倒 branch/缺 `_amount` store 负例被拒。独立 CLR 还执行了实际 Safety.EnsureInstalled，两次安装仍为 Remove/Play/AutoPlay 三组精确 prefix；缺失或同 owner 错 prefix 被判不健康并清理。不是游戏内 Harmony 安装证据。
+- 配套 `sts2-spire1/tools/form-effects-probe` 直接链接本仓效果与 carrier。当前 `run-after-entry-identity.log` 为 **152 PASS / 0 FAIL**；保留力量尾 hook `143/141/2`、晚资源 `149/148/1`、真实形状移除等待窗口 `151/149/2` 的先失败证据。只覆盖窄命令/生命周期协作者，不模拟 Godot、完整 bridge、多人、存档、调度或 UI。
+
+恢复证据根 `G:/tmp/sts2-113-20261113/forms-official/`。效果/载体独立复核 `reports/forms113-effects-fix-review.md`、安全守卫 `reports/forms113-safety-review.md`、终态/fallback `reports/forms113-terminal-fallback-review.md` 均已限定静态闭合，计数读取失败不得视为零残留。Terminal/Shutdown统一普通owner与桥的生命周期锁、终态锁存并清两owner，Safety常驻；普通局EndTurnSafely保留原Remove/Notify调用，只在Bound+selected分支跳过整个Divinity fallback。最终字节已重建并运行CLR烟测：真实Watcher状态机暂停后外部注入pending仍继续通知、selected保留、终态清理及Harmony安装回调重入不复活；端点/环境替身与种入对象字段仍是验证边界，不替代自然首次Bound/完整多人实机。
+
+### 自然首次绑定与真实Watcher入口增量（2026-11-14）
+
+正式 `Forms.dll` SHA256 `aad5f91ffcd887446745f2dfd18db73a13a767b99436ecb3afe8073b1f65947d` 新增独立CLR集成证据 `forms-official/integration-probe/`：正例15/0，缺模型独立进程反控3/0。执行真实 `EnsureInstalled`、`InstallOwnPatches`、正式BaseLib `PrefixIdPatch` 与有限14类型的 `ModelDb.Init`；后者真实postfix使桥首次从Unbound到Bound，13目标/14桥patch记录。未写入state/healthy，未替换 `Contains`、`TryBind`、marker回调或载体回调。缺Celestial模型使真实初始化进入Terminal；随后真实Inject补齐也不能复活。
+
+三姿态真实 `WatcherCombatHelper` / `WatcherPowerCmdCompat` / generic `PowerCmd.Apply` / marker及carrier回调串接已执行。round4的Calm退出+2、Divinity仅自有+4/抽4（非原生再加3）、Wrath力量10与退出回收；同姿态不重复附着；同一选中局两主人引用隔离，另未选中局保留原生Divinity+3/倍率3/回合结束退出。`PowerCmd.Remove`保留原体和安全prefix，仅隔离wait；实例Apply协作者执行真实BeforeApplied→ApplyInternal/SetAmount→virtual AfterApplied并await。
+
+本增量仍为PARTIAL：OS/log/场景树/VFX、战斗活动标志与能量/抽牌/实例Apply的命令终点是fixture；未运行完整power-modifier/hooks/history或原生局初始化。`GetMainLoop`返回null走真实pump缺场景分支，不是pump可工作证明。没有执行UI、网络选择暂停/恢复、存档或游戏；不能据此认证raw Watcher入口在终态被完整hook门控。独立静态审查沿原 `Sol113DeliveryAudit` 接续，结果记DEVLOG与审查台账，不把本页自述当独立审查。
+
+### 2026-11-15 终态命令、完整能力链与序列化分签
+
+仍绑定正式 `Forms.dll` SHA256 `aad5f91ffcd887446745f2dfd18db73a13a767b99436ecb3afe8073b1f65947d`，未改生产/打PCK或启动游戏。三个新增载体分别独审，不能把断言数相加当独立玩法场景。
+
+- `forms-official/terminal-command-probe/`：真实有限ModelDb自然Bound后，Defend手动付1/block5及自动不付/block5、Hook/history/GameAction完成为正控；Shutdown/Terminal真实动作拒绝且普通run不受影响。四正模式43/43/35/16条PASS，各含12身份断言；两缺prefix反控各25PASS后第26条精确FAIL。缺目标仅安装前失败，不签部分安装回滚。独审 `reports/forms113-terminal-command-review.md`。
+- `forms-official/full-power-probe/`：撤去实例Apply终点替身，实际Before→given/received修改→BeforeApplied→附着→History→after-modifier→AfterApplied→After完整链；自然15模型Bound、两Owner、零量拒绝、晚异步同异常与精确carrier/effects清理均有界验收。正例23/0，两个变异各24项/1个指定失败，不称两组全PASS。能量/Draw仍是请求记录、NetId=null走Blocking上下文，不能签资源兑现或网络选择。独审 `reports/forms113-full-power-review.md`。
+- `forms-official/serialization-probe/`：真实RunManager.ToSave→host JSON→RunState.FromSerializable，两次恢复为独立modifier/首个player/creature，只有第一次调用OnRunLoaded；保存前九战斗power已挂载、本次run save不含它们。bound47/0、missing-watcher24/0；wrong-ID18项/1个指定失败落DeprecatedModifier，alias26项/1个指定失败检测Demon共享internalData。保留首bound12PASS后Settings迁移native fatal/exit5，无最终JSON；修夹具只注册真实run migrations，schema21不等于旧档迁移已验。Apply/liveness、Void支付seam等替身边界仍在，未运行完整保存开局、云存档、UI或双端。独审 `reports/forms113-serialization-review.md`。
+- 保存产物reader原JSON.parse会折叠相邻UInt64。冻结旧reader及负例保留；活动reader改用整数词元BigInt并实跑正控exit0、ID反控exit1、非ID `rewards.s0` 相邻整数反控exit1。此修复只签标准整数字面量，不签通用十进制/指数无损JSON；不改变以上已独立lossless核对的ID-only结果。
+
+整体仍PARTIAL：完整loader/资源挂包、场景pump/真实选择队列、正式游戏读档与多人可玩性没有被这些CLR证据替代。各报告列逐case、输入hash、fixture及Difficulties，不把源码或hash相等当运行。
+
+### 2026-11-15 真实ModManager准入消费者（有界独审闭合）
+
+`G:/tmp/sts2-113-20261113/forms-official/loading-admission-probe/` 运行真实 `ModManager.Initialize/SortModList/TryLoadMod`，以 `ResetForTests`、内存manifest IO和TestInitializers进入准入分支。14场景及独立Skipped控制：正常、缺依赖、禁用、旧/无效/缺失版本、旧宿主、无效最低版本、未同意、两种禁用重复ID、first-failed/later-loaded、环下游、callback外catch。正例156/0；依赖变异13/4精确命中 `BaseLib_Mutation`，oracle变异14/1；exit分别0/1/1。没有调用真实Forms/Spire1/BaseLib入口，不等于模组成功加载。
+
+独审发现并推动修复两个reader缺陷：Sentry唯一前导通知不应当JSON解析；只要求作者pass会漏掉实际字段篡改。当前 `check-results.mjs` 独立核对实际state/error/全部变量、discovery、sentinel和顺序，主会话单次运行exit0，11个保留pass/summary的语义变异全部拒绝。当前Harmony拷贝构造器单类型摘录确认labels/EH blocks保留，但fixture未触发真实挂起，不能据此签异步恢复。独审 `reports/forms113-loading-admission-review.md` 限定接受固定三份日志及reader；真实DLL/PCK、生产初始化器内catch、资源挂载、OS/Steam、ModelDb、保存、UI和可玩性仍未验。
+
+
+### 2026-11-15 Demon、Void付款与choice恢复有界独审
+
+正式Forms仍为 `aad5f91ffcd887446745f2dfd18db73a13a767b99436ecb3afe8073b1f65947d`。`forms-official/demon-strength-probe/` A01–A13正54/0、真实arm-removal负控55/1，已独立核固定全部断言、stored事件、实际净值和观察器清理；同步漏行反例推动checker补固定库存。`void-payment-probe/` 真PlayCardAction→SpendResources→OnPlayWrapper正119/0、真实consumed-store变异24项/1失败；次卡实付/星、nested/later、双owner与token生命周期已签有限域。fault的hostContextDepth实为1/2，取消只真实CancelAction回调而非完整队列；不作原生上下文完整清理或退款认证。
+
+`multiplayer-choice-probe/` 核心38/0、sender/order各39/1；修后Forms17/0、fault18/0、round19/2。真实有限ModelDb自然Bound、Hook context贯穿Gain/Draw/Add/Hook/History，Waiting→Gathering→Ready时body仍pending→Finished已观测。指定direct-method集baseline3项生产patch逐项回源，差集2个void observer。首Forms7/1双Owner setter夹具失败留原log，修为typed真实单参Combat.AddCard；首JSON已覆盖。core旧DLL未留副本，只签当时loaded收据；按core1840e907与修后Forms eb8917ce两build校验，不重跑旧core。固定identity-contract拒绝缺/错probeSHA与错hostSHA。
+
+三报告分别为 `reports/forms113-demon-strength-review.md`、`forms113-void-payment-review.md`、`forms113-multiplayer-choice-review.md`，Main全文收取且审查台账按固定源登记PARTIAL。完整游戏/UI、双端/重连、真实保存与任意mod hook不因这些CLR结果自动认证。后续增量单独研究Void X/series/paid-auto、Demon双owner交错/跨combat/双fault，不倒签旧工件；不启动游戏或写用户安装。
+
+### 2026-11-15 Demon挂起跨战斗与双异常修复合同（实施中）
+
+当前正式aad5f91工件在`demon-lifecycle-integration-probe/positive-dispose-fixed.json`真实30/3：真实Reset后旧State/Power在新CombatId中追加History并向同Creature发旧能力事件；新聚合41未被改写。独立两个事件异常各命中一次、实际10→7，但传播仅cleanup。同工件wrong-arm反控31/4额外且仅多B退出31→34；不能把三生产失败白名单化。首次CS1674为fixture误用using，显式Dispose修后0/0；旧源/日志全部保留。
+
+修复仅自有Demon grant的精确执行scope：在调用前冻结Owner/PlayerCombatState/CombatState/CombatId，已存在Strength路径另冻结附着实例；原BeforePowerAmountChanged完成后、History原体前及实际写入/附着前复验。普通命令和scope内其它/嵌套修改不借用该scope；不以Demon移除为取消条件，同combat已启动grant仍可存储并清回。新Strength施加使用同一身份scope但保原初值/附着记账，不复制宿主能力算法。失效以明确OperationCanceledException终止剩余own grant，不退款/重试/借新combat。
+
+RefreshStrength保留单个primary或cleanup的原异常对象；两者独立失败时用AggregateException同时保留，不再让finally覆盖primary。真实新Strength跨战斗、嵌套外部写入、同combat晚移除以及单/双异常分别验收；旧54项成功不能未经运行转授新DLL，完整游戏/网络仍未验。
+
+### 2026-11-15 Void X免费付款修复合同（实施中）
+
+旧aad5f91工件的`void-origin-integration-probe/positive-main-first.jsonl`有68项，只有两位owner的X免费合同失败：各实际付8能量/0星，Captured与效果均为8，且消费各自免费机会。独审`reports/forms113-void-origin-integration-review.md`已逐actual核对，不能将诊断reader通过当修复。普通卡series第一play消费、真正WhisperingEarring先付费再auto及九项保pass语义负控仅签旧工件有限域。
+
+新政策明确区分付款与X效力：精确手动action/SpendToken/reservation的X支付0能量/0星，仍捕获本次原GetAmountToSpend及GetStarCostWithModifiers的raw值；原SpendEnergy/SpendStars与0额AfterEnergySpent保持，star0不伪造AfterStarsSpent。三个原生async MoveNext共有四个精确call适配：energy/star amount及CapturedXValue/LastStarsSpent setter；保其余IL/labels/EH，缺失或重复目标使普通Forms补丁扫描失败并走既有不可用路径。
+
+同对象内层付款不得借外层额度：内层按当时资源实付并可临时更新同一Captured字段，外层成功付款完成时以外token保存的raw恢复其自身energy/star X效果；不退款内层、不伪造外层fault成功。未拥有、已消费、其它owner、普通auto与paid-auto继续原体。最终934f6a10工件首稿真实102/0、两个raw-token变异各39/1仅签已跑有限域；独审发现失败后恢复反例、实际字段gate和IL边界证明缺口，原作者正补修，未运行已知薄弱的旧gate，不转授旧119/68项或称可发布。
+
+### 2026-11-15 真实非TestMode DLL与initializer消费者有界收口
+
+`forms-official/dll-initializer-probe/`新自有8-fixture，不是生产Forms或Spire1入口。9个具名项目构建均0warnings/0errors；正常24/0、真返回mutant24/1，后者唯一InitThrows实际ASSEMBLY_LOAD缺失。真实ALC加载与反射调用、PatchAll的自有PatchTarget从8到108、内层Loaded+ASSEMBLY_LOAD与外层无效DLL Failed+EXCEPTION均已实际记录。11个保check/summary不变的实际字段变异按指定原因拒绝，8冻结源与实跑版本绑定。
+
+独审`reports/forms113-dll-initializer-review.md`已经独立逐raw字段核对，限定REVIEWED此fixture链；Main未重跑旧156项。PCK=false是禁用而非验证，不覆盖正式Forms/Spire1/BaseLib initializer、资源挂载/缓存、完整引擎启动、保存/网络/UI、异步恢复或游戏可玩性。没有游戏/部署/用户保存/外部发布动作。
+
+### 2026-11-15 Demon跨战斗与双异常有界独审闭合
+
+固定Forms工件`581555f456f0249f7ae55d5ba423e144d99e54a9668e29c681363a2148204325`，probe`db33a09343c2ae02bf079c64cb551c52b2c9bcc33b8987cc2f345346c49651e2`。`demon-lifecycle-integration-probe`原E01–E04修后首次positive30/0exit0、wrong-arm31/1exit1，仅B退出应31实际34且mutation hit1；旧aad5的30/3与31/4仍保留。新E独审核所有JSON/log明细、UTC执行收据、双owner/external History、E03旧7不再写新History或当前事件、新41不变；E04真实10→7后AggregateException保两个不同原异常及原栈，primary不再被cleanup掩盖。
+
+G01–G14另有77/0、14完整case、fatal=null；独审核真实PowerCmd/SetAmount/事件/History/订阅数组。G14在旧owner事件已放行后Reset，新41已附着，再到真实Creature.ApplyPowerInternal入口，由精确lifetime guard抛原OCE并取消旧Task；旧已存3不回滚、无附着/History。普通host purged/duplicate对照保原行为。8个实际字段门禁变异及独立删行反控均拒绝。首G04失败是继承反射MethodInfo不能被Harmony安装，改精确PowerModel声明目标与新输出名后重建1nullable/0errors，原失败记录不覆盖。
+
+完整证据与独审`reports/forms113-demon-lifecycle-integration-review.md`最终E/G分段；8冻结probe源在`demon-grant-declared-target-sources/`，生产两源在`forms-demon-lifecycle-commit/`。仅此工件有限离线行为PARTIAL接受，不能转授新Void934f工件；完整游戏循环/UI/网络/存档/部署、任意第三方异步回调和同owner多Demon仍未认证。
+
+## 2026-11-15 Void精确X付款与raw效力修复有界闭合
+
+最终固定Forms工件`forms-void-x-stars/Forms.dll` SHA`934f6a103540d246b32b53a38428489bb97a8040eb275c4a696c4b5df26df81b`。Main新冻结`void-x-payment-revised-sources/`15源178103B；载体build4nullable/0errors，probe SHA`8a9d122133357fe91e12fc5bb1aa0da3400b5b4645b5f1157e7c0fc0f3448b70`。新`forms-official/void-x-payment-fix-probe/main-revised/`真实positive118/0、energy/star raw变异各47/1，exit0/1/1，stderr均空。只各效力断言失败，两真实token raw8→0仍付款0/0但实际resolver/block为0，证明付款与效力分开观测。UTC/argv/source-freeze/IL均保存，不覆盖首102/39及旧aad5/ab760记录。
+
+精确manual action/card/token/reservation免费0energy/0star但保raw8；原0额energy hook仍执行，原SpendStars(0)仍调用且不伪造AfterStarsSpent。真实双owner、零raw+ModifyXValue、同步/await改资源、普通auto、Earring先付款后auto、已消费/未归属域均有正控。成功nested paid5/3后outer恢复自己的8/8；outer fault/cancel则保inner5/3、不退款、不执行外层效果，actual transient/bucket清空，不同token后继实际免费。只覆盖这些原生事务输入，不保证任意直接ExecuteAction或并发调用。
+
+四实际MoveNext call位点有完整signature/typed邻域/独立labels-EH值快照/仅目标call变更：能量/星金额与两capture适配保其它原async结构。缺失/重复站点各4反控以及8个真实label/EH篡改有指定拒绝。Main actual-field gate exit0；23定向收据actual/schema变异全部mutation0/checker1，独立核具体error而非只非零；完整文件差异Main串行预切49696B供独审，恰23字段差异、pass保留及原改SHA完整记录。
+
+原FormsSerializationReview修订源码、三份完整运行JSONL/15冻源、23执行与全部error日志分两次独立audit（557994B+129735B），已核actual身份/支付/History/异常清理与IL边界哈希，报告`reports/forms113-void-x-payment-fix-review.md`；Main已亲读最终逐项结论，接受此范围。审查未读全部23 altered文件（使用Main完整diff薄片），未独立读DLL或重编译，明确保留来源边界。全部局部PARTIAL，不认证完整game/PCK/UI/用户存档/网络/任意调度或native context清理；未部署或发布。
+## 2026-11-15 — Forms入口执行器硬日志限额与离线构建前置
+
+Main接手`forms-official/production-initializer-probe/main-run.ps1`，把无限CopyToAsync改为每stream一份32KiB有界读、单线程按512KiB及本片剩余5MiB写入预算截留prefix；整体deadline同时包含进程和两pipe EOF，直系清理最多等2秒，不无限等待继承pipe。不是操作系统文件沙箱：仅输出stream硬限+阶段目录metadata gate，不承诺任意子进程写文件也受quota。
+
+Main直接AST提取实际函数进行窄控制，未重复旧loader/probe：普通双流11/11B、两流恰524288B正例、stdout/err各多1B拒写保524288、slice剩1024B只写1024、直接挂起deadline均走过成功断言；首末inherited控制因子进程随父退而无效，`main-first-execution.json`exit1保留。第二ready握手仍同样无效，不支持ReadAsync阻塞假说，已更正未证猜测。第三detached有限自有子进程真正存活：`main-inherited-detached-valid-execution.json`exit0，capture=-1、1222ms、childPresent=true，stdout保ready/PID，stderr空，后代在控制内等自然退出；拒覆盖原输出且第二文件不创建通过。中间一次PowerShell argv遗漏`-`也单独保留，未算行为运行。
+
+入口prepare首次exit0。首次G:/dotnet10构建隔离packages+空feed缺四个9.0.21框架引用包，NU1101四错误，未启动载体；旧源码/log/receipt固定`forms-production-initializer-main-first-sources/`。修为已有`Sts/sts2-spire1/.nuget/packages`只读fallback、`obj-offline`独立、显式3Compile项、禁build-server/单线程，修后`build-offline.log`0warnings/0errors。最终六源+DLL固定`forms-production-initializer-offline-sources/`；真实九模式尚未运行。
+
+首次SDK stderr报告开发证书已安装，不能冒称环境完全未变。Main只读CurrentUser/My开发证书元数据得到三个NotBefore分别2026-07-21/08-18/10-21，没有构建前baseline，不据此证明绝无突变；未导出private key、信任或删除。后续显式`DOTNET_GENERATE_ASPNET_CERTIFICATE=false`、`DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false`，修后stderr空。原审FormsProductionEntryReview只读最终delta/现有结果，尚未签runtime/PCK/UI/游戏/网络/存档。
+## 2026-11-15 — Forms真实入口九模式actual已跑，最终独审进行
+
+只使用固定Forms934f。首offline版实际ModManager→属性反射→Forms完成F01=true，随后SimpleLoc.ProcessSimpleLoc→Godot.StringExtensions.SimplifyPath→native string发生0xc0000005，原present.jsonl/stderr/receipt保存；不是Forms本体失败。Main完整读SimpleLoc原体后，仅隔离两条已经规范的res://Forms及Other/localization/eng/probe.json路径，未知路径抛错，保全部真实registry/regex。path-fixed版present和absent各14/0；late在第二次ModelDb.Init(types)因重复canonical构造抛DuplicateModelException，真实源ModelDb427–435和AbstractModel构造表明为载体重入方式错误，旧证据保留。
+
+Main把late改为真实`ModelDb.Init(Array.Empty<Type>())`调用后钩子，保原所有canonical引用并导出enter/return事件；没有重置DB或直接调用TryBind，不证明Godot/menu frame pump。所有新输出带late-fixed，六源与DLL固定`forms-production-initializer-late-fixed-sources/`。最终串行build/run/check外层均exit0；8个模式各14/0，真实mutant-unregister14/1且仅F02，全部无exception行。actual gate PASS含20项保PASS语义反控与27项receipt反控（Main从JSON实算）；全部stage argv/UTC/exit保存`main-*-late-fixed-execution.json`。
+
+`initializer-capture-controls/main-final-paths-execution.json`exit0：普通新路径接受、新建temp子目录junction被拒后已移除、既有输出拒绝且不触及第二输出；只证明精确函数，不是OS沙箱/TOCTOU防护。原捕获器read/write函数与已测512KiB/继承pipe deadline版本相同；不同阶段总输出仍受metadata预算门。
+
+原FormsProductionEntryReview已接`runtime-review-inputs-late-fixed.json`具名原始9mode/receipt/六冻结源/历史失败独立复算，Main已全读源/gate并裁定当前只是managed入口。本条不提前标最终独审完成，不签PCK、BaseLib/Watcher完整initializer、Godot场景泵、天然战斗、网络、存档或可玩。没有启动游戏/部署/用户保存/发布。
+## 2026-11-15 — Forms真实生产入口late-fixed限定独审闭合
+
+Main先前已实际串行build/run/check最终late-fixed工件；8个非mutant模式各14/0、exit0，真实mutant-unregister14/1且只有F02。独审FormsProductionEntryReview自写reader读取固定44文本739865B，独立重建1880个actual/身份/完整patch/receipt/事件判据0失败；报告`reports/forms113-production-initializer-review.md`、完整成员与结果`forms113-production-initializer-review/runtime-independent-actuals-late-fixed.json`。Main本次亲读最终报告全部新增结论、ordinary26完整成员及故障/晚绑定/ProcessExit边界，未重跑九模式或旧gate。
+
+[B] 审者`node --max-old-space-size=128 R/forms113-production-initializer-review/read-late-fixed-evidence.mjs`→exit0、1880/0（静态回读，不是再次生产行为）。[C Main原执行] `forms-official/production-initializer-probe/main-{build,run,check}-late-fixed-execution.json`保留实际argv/UTC/exit；Main既有实际gate20语义反控、27receipt反控，mutant真实删除SimpleLoc注册使consumer输出由`{Damage:diff()}`变回`!D!`，而非改PASS。R=G:/tmp/sts2-113-20261113。
+
+最终来源：六源`forms-production-initializer-late-fixed-sources/`，runner SHA`052d52c28127ed2bd2dfc6aef42d2eaef576a56aedbba66394c814dbce55da3e`，Forms SHA`934f6a103540d246b32b53a38428489bb97a8040eb275c4a696c4b5df26df81b`/MVID`6d48de96-4cb6-43aa-abb9-f8b0b24a8b21`。真实ModManager加载与属性入口、ordinary/bridge/safety/coexist精确成员、两种故障回滚、真实ProcessExit有界闭合。晚绑定仅是真实Init(empty)后hook与canonical逐引用不变，路径seam仅两条已规范res://路径；两轮历史失败不覆盖。
+
+最终裁决PARTIAL：本小项managed入口消费者完成独审，不认证生产PCK/manifest依赖、任意native路径归一化、menu/帧pump、真实旧Spire1共存、BaseLib/Watcher完整initializer、天然战斗/UI/保存/网络可玩。首次SDK证书警告无before基线；捕获器有日志硬限和阶段目录gate但非OS沙箱，均保留。任何上述未验项不以14/0计数抹掉。未游戏/部署/用户档/发布。
+## 2026-11-15 — Forms Reaper真实Damage到Doom消费者限定独审闭合
+
+R=`G:/tmp/sts2-113-20261113`。Main真实producer已在`forms-official/reaper-damage-probe/main-r2-environment-first/`运行positive与mutant-amount各41×2=82行；源码和DLL冻结`reaper-main-environment-first-sources/`。Forms/native实际DamageResult、History、Doom/Artifact/DieForYou及原异常对象逐项由FormsReaperPeer独立读取，不从作者PASS推结论。唯一真实变异改normal/forms的BlockedDamage0→1后，被消费者读成Total/Doom/History8→9；native仍8、HP仍92，其余81行不变。该行为不能推广为天然回合或跨战斗安全。
+
+[C Main] `powershell -NoProfile -ExecutionPolicy Bypass -File R/forms113-reaper-damage-review/run-controls-main.ps1 -AuthorRunName main-r2-environment-first -ReviewRunName main-r2-independent-path-fixed`：外层exit0/stderr空；`reaper-main-independent-path-fixed-execution.json`及逐stage`executions.json`记录完整argv、UTC、exit、stdout/stderr和hash。Main读取26stage全部exit符合expected：两原raw独立门exit0、12个control writer exit0、两个正控gate exit0、十个错误actual gate exit1。不是只看wrapper返回码。
+
+正控为原raw等价副本及仅verdict PASS→FAIL；负控分别更改双variant HP、致死History、OriginalTarget、输入Block、History同引用、异常同引用、已有Doom实例、空rows、真实mutant冒充positive、native非目标污染。独审逐一解压实际12份receipt、对原raw核目标字段差异及具体stderr，记录`forms113-reaper-damage-review/final-main-verification.json`；报告`reports/forms113-reaper-damage-review.md:153-185`。独立oracle未改，最终gate SHA91bd4dde5094ef5d3fe07b13648e291952e4a1646c502100d644286c6c0c4656；runner SHA9b3159582f9cf03a77783976a9414b8d913eeb012cd3468849625820ff7df488。
+
+首次独立controls在源清单循环用`$p`覆盖共享capturer全局`$P`（PowerShell大小写不敏感），Budget把文件当目录，外层exit0却stderr异常、executions为空。Main仅将该局部变量改`$sourcePath`后在全新run目录执行；首失败保留且不计通过，没有重跑producer或放宽oracle。Difficulties处理：已完成精确命名修复，异常与全部执行证据保留。
+
+最终PARTIAL：本小项Damage→Doom离线消费者与独立正反控制已完成；Sentry GDExtension未加载提示保留。完整初始化/VFX、天然Doom回合末、Godot clock、联机/用户存档、同owner跨combat/PCS continuation、任意timeout及天然取消仍未验，不声称Forms整体或所有mod已可玩。未游戏、部署、发布或触用户保存。
