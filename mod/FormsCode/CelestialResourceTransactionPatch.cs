@@ -1314,7 +1314,9 @@ internal static class CelestialDrawContinuationPatch
 {
     [HarmonyTargetMethod] private static MethodBase TargetMethod() => CelestialResourceSites.MoveNext(
         CelestialResourceSites.Method(typeof(CardPileCmd), "DrawInternal", typeof(PlayerChoiceContext), typeof(decimal), typeof(Player), typeof(bool)));
-    [HarmonyTranspiler, HarmonyPriority(Priority.Last)] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+    // Harmony treats -1 as unset (defaults to Normal=400); -2 sorts strictly after Priority.Last (0)
+    // so Spire1's continuation transpilers always run first regardless of mod load order.
+    [HarmonyTranspiler, HarmonyPriority(-2)] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
         => CelestialResourceSites.GuardAwaits(CelestialResourceSites.ReplaceCall(code,
             CelestialResourceSites.Method(typeof(CardModel), nameof(CardModel.InvokeDrawn)),
             nameof(CelestialResourceTransaction.InvokeDrawn), new[] { typeof(CardModel) }), 4);
@@ -1325,7 +1327,7 @@ internal static class CelestialShuffleIfNecessaryContinuationPatch
 {
     [HarmonyTargetMethod] private static MethodBase TargetMethod() => CelestialResourceSites.MoveNext(
         CelestialResourceSites.Method(typeof(CardPileCmd), nameof(CardPileCmd.ShuffleIfNecessary), typeof(PlayerChoiceContext), typeof(Player)));
-    [HarmonyTranspiler, HarmonyPriority(Priority.Last)] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+    [HarmonyTranspiler, HarmonyPriority(-2)] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
         => CelestialResourceSites.GuardAwaits(code, 2);
 }
 
@@ -1334,7 +1336,7 @@ internal static class CelestialShuffleContinuationPatch
 {
     [HarmonyTargetMethod] private static MethodBase TargetMethod() => CelestialResourceSites.MoveNext(
         CelestialResourceSites.Method(typeof(CardPileCmd), nameof(CardPileCmd.Shuffle), typeof(PlayerChoiceContext), typeof(Player)));
-    [HarmonyTranspiler, HarmonyPriority(Priority.Last)] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+    [HarmonyTranspiler, HarmonyPriority(-2)] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
         => CelestialResourceSites.GuardAwaits(code, 5);
 }
 
@@ -1343,7 +1345,7 @@ internal static class CelestialAddContinuationPatch
 {
     [HarmonyTargetMethod] private static MethodBase TargetMethod() => CelestialResourceSites.MoveNext(
         CelestialResourceSites.Method(typeof(CardPileCmd), nameof(CardPileCmd.Add), typeof(IEnumerable<CardModel>), typeof(CardPile), typeof(CardPilePosition), typeof(AbstractModel), typeof(bool), typeof(bool)));
-    [HarmonyTranspiler, HarmonyPriority(Priority.Last)] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+    [HarmonyTranspiler, HarmonyPriority(-2)] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
         => CelestialResourceSites.GuardAwaits(CelestialResourceSites.ReplaceCall(
             CelestialResourceSites.ReplaceCall(code,
                 CelestialResourceSites.Method(typeof(CardModel), nameof(CardModel.RemoveFromCurrentPile), typeof(bool)),
@@ -1357,7 +1359,7 @@ internal static class CelestialEnergyHookContinuationPatch
 {
     [HarmonyTargetMethod] private static MethodBase TargetMethod() => CelestialResourceSites.MoveNext(
         CelestialResourceSites.Method(typeof(Hook), nameof(Hook.AfterModifyingEnergyGain), typeof(MegaCrit.Sts2.Core.Combat.ICombatState), typeof(IEnumerable<AbstractModel>)));
-    [HarmonyTranspiler] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+    [HarmonyTranspiler, HarmonyPriority(-2)] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
         => CelestialResourceSites.GuardAwaits(CelestialResourceSites.ReplaceCallback(code, nameof(AbstractModel.AfterModifyingEnergyGain), Type.EmptyTypes), 1);
 }
 
@@ -1366,7 +1368,7 @@ internal static class CelestialPreventDrawHookContinuationPatch
 {
     [HarmonyTargetMethod] private static MethodBase TargetMethod() => CelestialResourceSites.MoveNext(
         CelestialResourceSites.Method(typeof(Hook), nameof(Hook.AfterPreventingDraw), typeof(MegaCrit.Sts2.Core.Combat.ICombatState), typeof(AbstractModel)));
-    [HarmonyTranspiler] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+    [HarmonyTranspiler, HarmonyPriority(-2)] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
         => CelestialResourceSites.GuardAwaits(CelestialResourceSites.ReplaceCallback(code, nameof(AbstractModel.AfterPreventingDraw), Type.EmptyTypes), 1);
 }
 
@@ -1375,7 +1377,7 @@ internal static class CelestialEnteredCombatHookContinuationPatch
 {
     [HarmonyTargetMethod] private static MethodBase TargetMethod() => CelestialResourceSites.MoveNext(
         CelestialResourceSites.Method(typeof(Hook), nameof(Hook.AfterCardEnteredCombat), typeof(MegaCrit.Sts2.Core.Combat.ICombatState), typeof(CardModel)));
-    [HarmonyTranspiler] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+    [HarmonyTranspiler, HarmonyPriority(-2)] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
         => CelestialResourceSites.GuardAwaits(CelestialResourceSites.ReplaceCallback(code, nameof(AbstractModel.AfterCardEnteredCombat), new[] { typeof(CardModel) }), 1);
 }
 
@@ -1384,7 +1386,7 @@ internal static class CelestialChangedPilesHookContinuationPatch
 {
     [HarmonyTargetMethod] private static MethodBase TargetMethod() => CelestialResourceSites.MoveNext(
         CelestialResourceSites.Method(typeof(Hook), nameof(Hook.AfterCardChangedPiles), typeof(MegaCrit.Sts2.Core.Runs.IRunState), typeof(MegaCrit.Sts2.Core.Combat.ICombatState), typeof(CardModel), typeof(PileType), typeof(AbstractModel)));
-    [HarmonyTranspiler] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+    [HarmonyTranspiler, HarmonyPriority(-2)] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
     {
         Type[] args = { typeof(CardModel), typeof(PileType), typeof(AbstractModel) };
         return CelestialResourceSites.GuardAwaits(CelestialResourceSites.ReplaceCallback(
@@ -1398,7 +1400,7 @@ internal static class CelestialDrawHookContinuationPatch
 {
     [HarmonyTargetMethod] private static MethodBase TargetMethod() => CelestialResourceSites.MoveNext(
         CelestialResourceSites.Method(typeof(Hook), nameof(Hook.AfterCardDrawn), typeof(MegaCrit.Sts2.Core.Combat.ICombatState), typeof(PlayerChoiceContext), typeof(CardModel), typeof(bool)));
-    [HarmonyTranspiler] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+    [HarmonyTranspiler, HarmonyPriority(-2)] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
     {
         Type[] args = { typeof(PlayerChoiceContext), typeof(CardModel), typeof(bool) };
         return CelestialResourceSites.GuardAwaits(CelestialResourceSites.ReplaceCallback(
@@ -1412,7 +1414,7 @@ internal static class CelestialShuffleHookContinuationPatch
 {
     [HarmonyTargetMethod] private static MethodBase TargetMethod() => CelestialResourceSites.MoveNext(
         CelestialResourceSites.Method(typeof(Hook), nameof(Hook.AfterShuffle), typeof(MegaCrit.Sts2.Core.Combat.ICombatState), typeof(PlayerChoiceContext), typeof(Player)));
-    [HarmonyTranspiler] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+    [HarmonyTranspiler, HarmonyPriority(-2)] private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
         => CelestialResourceSites.GuardAwaits(CelestialResourceSites.ReplaceCallback(code, nameof(AbstractModel.AfterShuffle), new[] { typeof(PlayerChoiceContext), typeof(Player) }), 1);
 }
 
