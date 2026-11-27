@@ -622,3 +622,11 @@ EchoDisplayPeer静态增量审阅保留旧gate，固定完整patch五元组库�
 [B EchoDisplayPeer] 旧新语义别名比较的C01 entry及C02–C24共47step所选付款、状态、通知、History与引用字段无差异，报告与`logname-baseline-comparison.json`保留。该有限比较未被扩大为全局getter无影响证明。Main提供的旧紧凑输入保留24case全部字段，原raw657506B/SHA `5d0865a6f2f3f7d32f3b6a07df5e3528bb3f34d980f5a42166034b54991ddb81`。
 
 只完成Echo受控消费者载体及独立验收这一子项。Forms整体仍受Celestial、Serpent生命周期失败阻塞；自然Watcher入口、原生时钟/UI、存档、网络、部署与可玩性未验证。未启动游戏、部署、发布或改动用户存档。
+
+
+## 2026-11-27 — `v0.114.0` 实机适配与 `Forms`-before-`Spire1` Harmony 优先级修复
+
+- **实测暴露问题**：隔离 `v0.114.0` 混合启动测试中，当 `Forms` 早于 `Spire1` 加载时，`CelestialDrawContinuationPatch`（原 `Priority.Last = 0`）与 `CelestialDrawHookContinuationPatch`（原默认 `Priority.Normal = 400`）分别与 `Spire1FtlPlayScope` / `Spire1ExhaustCausalPatch` 优先级打平，导致 `Forms` 抢先改写 `CardPileCmd.DrawInternal` 与 `Hook.AfterCardDrawn` 并使 `Spire1` 报 2 处补丁失败。
+- **修复**：`mod/FormsCode/CelestialResourceTransactionPatch.cs` 将 10 个 `Celestial*ContinuationPatch` 转译器统一改为 `[HarmonyTranspiler, HarmonyPriority(-2)]`（严格排在 `Priority.Last (0)` 之后），保证任何加载顺序下 `Spire1` 均先转译、`Forms` 再通过 `RegisterForeignVoid2` 叠加。
+- **同步更新**：`workshop/workshop_upload.vdf` 变更说明更新为 `v0.114.0`；Release `--no-incremental` 重编 0 错误，刷新 `Forms.pck.sha256` 与 `workshop/content/Forms`。
+- **复测结果**：在独立 `v0.114.0` 副本中实测 `Forms` 先于 `Spire1 1.3.1` 加载，同时挂载工坊 `BaseLib 3.4.8`、`Watcher`、`Act4Heart` 与本地 `RitsuLib 0.6.16 (0.114.0)`，到达主菜单全程 0 报错（提交 `4d26773`，详报见 `../COMPAT-20261127.md`）。
