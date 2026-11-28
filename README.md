@@ -1,37 +1,35 @@
-# Forms 独立 mod
+# Forms: Stance Forms（观者三形态流派）
 
-Forms 是独立 mod,不是 Spire1 的插件,也不以 Spire1 为编译期依赖.玩家包只有 `Forms.dll`,`Forms.pck`,`Forms.json`;不分发 test carrier,也不需要共享 config 开关.
+`Forms` 是独立模组，不是 `Spire1` 的插件，也不以 `Spire1` 为编译期依赖。在自定义对局中为观者（Watcher）提供可选修正**姿态形态（Stance Forms）**：将平静 / 愤怒 / 神格切换为三组双形态效果组合。
 
-## 安装
+> **English**: Standalone optional custom-run modifier (**Stance Forms**) for the Watcher: transforms Calm, Wrath, and Divinity into paired Form effects. Requires BaseLib and a compatible Watcher mod; safely hides the modifier when Watcher is absent.
 
-1. 将 `Forms.dll`,`Forms.pck`,`Forms.json` 放入 mod loader 识别的 `Forms` 目录.
-2. 当前源码目标为游戏 v0.113.0，需 BaseLib >= 3.4.8（连同该官方包要求的 BaseLibCompatibilityHelper）及兼容的 Watcher；当前离线核对对象是 Watcher 0.10.11。这里不是新版发布或实机验收声明。
-3. 入口是自定义 run modifier"姿态形态";只有选中该 modifier 的自定义对局才启用,不默认对所有普通局开启.
-4. 未安装 Watcher 时,Forms 不提供入口与桥接,但不应阻塞其它 mod.
+- **Current Version**: `0.1.1`（rebuilt & verified against Slay the Spire 2 **`v0.114.0`**, `min_game_version: 0.113.0`）
+- **Steam Workshop**: [3846650387](https://steamcommunity.com/sharedfiles/filedetails/?id=3846650387)
+- **Dependencies**:
+  - [BaseLib](https://steamcommunity.com/sharedfiles/filedetails/?id=3737335127) `>= 3.4.8`
+  - 兼容的 [Watcher](https://steamcommunity.com/sharedfiles/filedetails/?id=3747526116) 模组（游玩必需；未安装时不提供入口且不阻塞其他模组）
 
-中文名称沿用 Forms 现有本地化文案,不另行发明译名.
+## 安装 / Installation
 
-## 与 Spire1 的关系
+- **创意工坊**：订阅 [Forms: Stance Forms](https://steamcommunity.com/sharedfiles/filedetails/?id=3846650387)、[BaseLib](https://steamcommunity.com/sharedfiles/filedetails/?id=3737335127) 与 [Watcher](https://steamcommunity.com/sharedfiles/filedetails/?id=3747526116)。
+- **手动安装**：从本仓库 [Releases](https://github.com/Twelve-eight/sts2-forms/releases) 下载压缩包，解压至 `<Slay the Spire 2>/mods/`，得到 `mods/Forms/{Forms.dll,Forms.pck,Forms.json}`（玩家包不含 `tests/` 下的测试载体）。
+- **启用方式**：新建游戏 → 自定义模式 → 勾选“姿态形态”；未选中时普通对局不改变原版数值与结算效果。
 
-- 可与本轮配套拆分版 Spire1 同挂.
-- 仍含 Forms 类型的旧 Spire1 与 Forms 同挂时,会重复定义相同的 10 个 `SPIRE1-*` ID,存在冲突风险;不得写成已兼容.
-- 当前 canonical/Workshop 旧包未覆盖上述配套;如果同时使用 Spire1,必须使用本轮经过验证的拆分版配套,而不是旧包.
-- 保留旧 `SPIRE1-*` CustomID 只表示身份延续;不等于旧档解析,跨进程读档或多人同步已通过.
+## 与 Spire1 的关系 / Coexistence with Spire1
 
-## 生命周期边界
+- `v0.1.1` 将 10 个 `Celestial*ContinuationPatch` 转译器统一设为 `HarmonyPriority(-2)`，稳定排在 `Spire1` 之后，兼容与拆分版 `Spire1`（`>= 1.3.0`）任意加载顺序共存。
+- 仍内置旧 Forms 模型的早期 `Spire1`（`<= 1.2.3`）会与本模组定义相同的 10 个 `SPIRE1-*` ID，本模组在检测到旧包时会 fail-closed 保护。
 
-- 重复初始化,重复 ModelDb.Init,同一程序集身份的晚加载:设计目标为幂等,并由已知 Godot 主线程入口/有界 pump 消费.
-- 检测到同名程序集真替换或同 simple name 多程序集身份冲突:fail closed,并要求重启进程;不宣称真实热替换或热卸载可用.
+## 生命周期与验证边界 / Lifecycle & Verification
 
-## 验证与证据
+- 重复初始化、重复 `ModelDb.Init` 与同程序集晚加载均按幂等设计；若检测到同简单名多程序集身份冲突则 fail-closed 并要求重启，不宣称热替换可用。
+- 当前设计与契约见 [DEVELOP.md](DEVELOP.md)，历次构建与隔离验证记录见 [DEVLOG.md](DEVLOG.md)；两项内部测试工程位于 `tests/FormsNativeSmoke` 与 `tests/FormsSaveGuardSmoke`，不进入玩家发布包。
 
-- 验证数字以 `DEVLOG.md` 最新中央段与中央证据 JSON 为准;本 README 不复制测试数,版本 hash 或通过承诺.
-- 当前设计与契约:`G:\omp works\Sts\sts2-forms\DEVELOP.md`.
-- 上游契约:`G:\omp works\Sts\sts2-spire1\docs\DEVELOP-forms-independent-20261005.md`.
-- 两个 test-only 工程:`G:\omp works\Sts\sts2-forms\tests\FormsNativeSmoke`,`G:\omp works\Sts\sts2-forms\tests\FormsSaveGuardSmoke`;它们不进入玩家包.
-- r40 是历史证据，不是当前 v0.113 验收；其旧目录已不可复核。当前修复、依赖身份和正反例见 `DEVLOG.md` 最新节与 `DEVELOP.md` 的 v0.113 契约；离线效果/IL 检查不代替实际游戏加载与玩法。
+## 从源码构建 / Building from source
 
-## 未验证边界
-
-- UI 视觉,长战斗,跨进程读档,多人,性能均未知;不得据现有证据写成已通过.
-- 新字节必须重新构建并单独做实机绑定验证.
+```bash
+dotnet build mod/Forms.csproj -c Release \
+  -p:Sts2Path="<path-to-Slay-the-Spire-2>" \
+  -p:CopyToModsFolderOnBuild=false
+```

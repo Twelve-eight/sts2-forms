@@ -290,7 +290,7 @@
 - shared `mod_configs` 先备份 (BaseLib 启动会重写), 结束后还原并比对哈希. 退出游戏只允许按路径过滤的
   `G:\omp works\.tmp\kill-test-game.ps1`, 禁止按镜像名 kill.
 - 日志: 启动加 `--log-file "G:\omp works\.tmp\forms-live-20261026\<step>.log"` (Godot 支持 `--log-file <file>`);
-  没加时的默认位置是共享 AppData `G:\appdata\C-Users-o_Obl\Roaming\SlayTheSpire2\logs\godot.log`, 并按启动时间轮转出
+  没加时的默认位置是共享 AppData `G:\appdata\C-Users-<user>\Roaming\SlayTheSpire2\logs\godot.log`, 并按启动时间轮转出
   `godot<timestamp>.log`, 用时间戳对本次运行.
 - 每步基线: `release_info.json at: G:\omp works\Sts\_runtime\sts2-test-client-B` 与 `Loaded [0-9]+ mods` 必须命中,
   否则整轮结果作废 (证明跑的是哪个副本).
