@@ -33,6 +33,6 @@
 [*][b]必须[/b]:[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3737335127]BaseLib[/url]
 [*][b]游玩必需[/b]:[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3747526116]Watcher[/url](0.10.20 或兼容版本)
 [/list]"
-	"changenote"		"v0.1.1: 将 10 个 Celestial*ContinuationPatch 转译器设为 HarmonyPriority(-2) 以稳定排在 Spire1 之后, 消除 Forms-before-Spire1 加载顺序冲突; 基于游戏宿主 v0.114.0 重新编译 (min_game_version 维持 0.113.0); v0.1.0 为首次工坊发布."
+	"changenote"		"v0.1.1: 将 10 个 Celestial*ContinuationPatch 转译器设为 HarmonyPriority(-2) 以稳定排在 Spire1 之后, 消除 Forms-before-Spire1 加载顺序冲突; 基于游戏宿主 v0.114.0 重新编译与复核 (min_game_version 沿用 0.113.0, 未在低于 v0.114.0 的旧宿主运行期实测 [U], 旧版本若遇加载异常请升级至 v0.114.0); v0.1.0 为首次工坊发布."
 	"publishedfileid"		"3846650387"
 }

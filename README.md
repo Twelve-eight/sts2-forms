@@ -4,7 +4,7 @@
 
 > **English**: Standalone optional custom-run modifier (**Stance Forms**) for the Watcher: swaps Calm, Wrath, and Divinity for paired Form effects (Void + Serpent, Demon + Reaper, Echo + Celestial). Requires BaseLib and a compatible Watcher mod; safely hides the modifier when Watcher is absent.
 
-- **Current Version**: `0.1.1`（rebuilt & verified against Slay the Spire 2 **`v0.114.0`**, `min_game_version: 0.113.0`）
+- **Current Version**: `0.1.1`（built & verified against Slay the Spire 2 **`v0.114.0`**; `min_game_version: 0.113.0` is retained from earlier releases and **has not been runtime-verified on pre-`0.114.0` hosts (`[U]`)** — players on older game builds should upgrade to `v0.114.0` if load issues occur）
 - **Steam Workshop**: [3846650387](https://steamcommunity.com/sharedfiles/filedetails/?id=3846650387)
 - **Dependencies**:
   - [BaseLib](https://steamcommunity.com/sharedfiles/filedetails/?id=3737335127) `>= 3.4.8` ([GitHub Releases](https://github.com/Alchyr/BaseLib-StS2/releases))
